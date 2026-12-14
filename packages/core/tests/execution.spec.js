@@ -22,6 +22,36 @@ function makeWidget(overrides = {}) {
 }
 
 describe("buildWidgetExecutionRequest", () => {
+  test("resolves inherited and widget steps against the effective range", () => {
+    const build = (days, widget, rangeStepPolicy = {
+      stepOptions: [10, 30, 60, 300, 600],
+      maxPointsPerSeries: 10000,
+    }) => buildWidgetExecutionRequest({
+      dashboardId: "demo",
+      dashboardStepSeconds: 30,
+      dashboardTimeRange: { from: 0, to: days * 86400000, source: "dashboard" },
+      rangeStepPolicy,
+      widget: makeWidget(widget),
+      context: { traceId: "trace-step" },
+    });
+
+    assert.deepEqual(build(1).rangeStep, {
+      requestedSeconds: 30, effectiveSeconds: 30, adjusted: false,
+    });
+    assert.deepEqual(build(7).rangeStep, {
+      requestedSeconds: 30, effectiveSeconds: 300, adjusted: true,
+    });
+    assert.deepEqual(build(90).rangeStep, {
+      requestedSeconds: 30, effectiveSeconds: undefined, adjusted: true,
+    });
+    assert.deepEqual(build(90, {
+      query: { metric: "cpu", stepSeconds: 120 },
+      timeRange: { type: "absolute", from: 0, to: 3600000 },
+    }).rangeStep, {
+      requestedSeconds: 120, effectiveSeconds: 120, adjusted: false,
+    });
+    assert.equal(build(0).rangeStep, undefined);
+  });
   test("inherits dashboard time range by default", () => {
     const dashboardTimeRange = { from: 100, to: 200, source: "dashboard" };
     const request = buildWidgetExecutionRequest({

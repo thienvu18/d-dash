@@ -26,6 +26,7 @@ export type DataFrame = {
 export type DatasourceQueryRequest = {
   metric: string;
   timeRange: ResolvedTimeRange;
+  stepSeconds?: number;
   filters?: JsonObject;
 };
 
@@ -70,6 +71,7 @@ export type MetricSearchResult = {
 
 /** Capability flags declared by datasource adapters. */
 export type DatasourceCapabilities = {
+  supportsRangeStep?: boolean;
   supportsStreaming?: boolean;
   supportsAdHocFilters?: boolean;
   supportsMetadataDiscovery?: boolean;

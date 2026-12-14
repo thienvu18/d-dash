@@ -8,7 +8,9 @@ import type { DDashError } from "./errors";
 import type { JsonObject } from "./json";
 import type { AdapterRegistry } from "./registry";
 import {
+  resolveRangeStep,
   resolveWidgetTimeRange,
+  type RangeStepPolicy,
   type ResolvedTimeRange,
   type ResolvedWidgetExecutionRequest,
   type RuntimeContext,
@@ -20,6 +22,9 @@ export type BuildWidgetExecutionRequestInput = {
   dashboardId: string;
   widget: PersistedWidget;
   dashboardTimeRange: ResolvedTimeRange;
+  dashboardStepSeconds?: number;
+  rangeStepPolicy?: RangeStepPolicy;
+  rangeStepEnabled?: boolean;
   context: RuntimeContext;
   now?: number;
 };
@@ -32,14 +37,9 @@ export type ExecuteWidgetRenderInput<TTarget = unknown> = {
 };
 
 /** Full inputs required for query + render orchestration of a widget. */
-export type ExecuteWidgetInput<TTarget = unknown> = {
+export type ExecuteWidgetInput<TTarget = unknown> = BuildWidgetExecutionRequestInput & {
   registry: AdapterRegistry;
-  dashboardId: string;
-  widget: PersistedWidget;
-  dashboardTimeRange: ResolvedTimeRange;
-  context: RuntimeContext;
   target: TTarget;
-  now?: number;
 };
 
 /** Executes datasource query for a resolved widget request. */
@@ -66,6 +66,9 @@ export async function executeWidgetQuery(
     metric: request.query.metric,
     timeRange: request.resolvedTimeRange,
     filters: request.query.filters,
+    ...(request.rangeStep?.effectiveSeconds === undefined
+      ? {}
+      : { stepSeconds: request.rangeStep.effectiveSeconds }),
   };
 
   const result = await adapter.query(queryRequest, request.context);
@@ -100,24 +103,28 @@ export async function executeWidgetRender<TTarget = unknown>(
 export async function executeWidget<TTarget = unknown>(
   input: ExecuteWidgetInput<TTarget>,
 ): Promise<DatasourceQueryResult> {
-  const request = buildWidgetExecutionRequest({
-    dashboardId: input.dashboardId,
-    widget: input.widget,
-    dashboardTimeRange: input.dashboardTimeRange,
-    context: input.context,
-    now: input.now,
-  });
+  return executeResolvedWidget(
+    input.registry,
+    buildWidgetExecutionRequest(input),
+    input.target,
+  );
+}
 
-  const result = await executeWidgetQuery(input.registry, request);
+export async function executeResolvedWidget<TTarget>(
+  registry: AdapterRegistry,
+  request: ResolvedWidgetExecutionRequest,
+  target: TTarget,
+): Promise<DatasourceQueryResult> {
+  const result = await executeWidgetQuery(registry, request);
 
   if (result.status === "error") {
     return result;
   }
 
-  await executeWidgetRender(input.registry, {
+  await executeWidgetRender(registry, {
     request,
     frames: result.frames,
-    target: input.target,
+    target,
   });
 
   return result;
@@ -134,6 +141,11 @@ export function buildWidgetExecutionRequest(
   );
 
   const vars = input.context.resolvedVariables;
+  const rangeStep = input.rangeStepEnabled === false ? undefined : resolveRangeStep(
+    resolvedTimeRange,
+    input.widget.query.stepSeconds ?? input.dashboardStepSeconds,
+    input.rangeStepPolicy,
+  );
 
   // Substitute $variableName occurrences in filter string values.
   const filters = vars
@@ -163,6 +175,7 @@ export function buildWidgetExecutionRequest(
     query: { ...input.widget.query, metric, filters },
     visualization: input.widget.visualization,
     resolvedTimeRange,
+    ...(rangeStep?.requestedSeconds === undefined ? {} : { rangeStep }),
     options,
     display,
     context: input.context,

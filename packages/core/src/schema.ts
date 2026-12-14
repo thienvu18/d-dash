@@ -36,6 +36,7 @@ export type WidgetDisplay = {
 /** Widget query payload persisted in dashboard JSON. */
 export type WidgetQuery = {
   metric: string;
+  stepSeconds?: number;
   filters?: JsonObject;
 };
 
@@ -125,6 +126,7 @@ export type PersistedDashboard = {
   dashboardId: string;
   meta: DashboardMeta;
   timeRange: PersistedTimeRange;
+  stepSeconds?: number;
   layout: LayoutItem[];
   widgets: PersistedWidget[];
   /**

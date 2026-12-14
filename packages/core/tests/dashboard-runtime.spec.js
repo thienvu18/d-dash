@@ -59,6 +59,42 @@ function makeTwoWidgetDashboard() {
 }
 
 describe("createDashboardRuntime", () => {
+  test("applies the host step policy through runtime execution and reports the effective step", async () => {
+    const registry = createAdapterRegistry();
+    const steps = [];
+    const events = [];
+    registry.registerDatasource({
+      id: "metrics",
+      capabilities: { supportsRangeStep: true },
+      async query({ stepSeconds }) {
+        steps.push(stepSeconds);
+        return { status: "success", frames: [] };
+      },
+    });
+    registry.registerVisualization({ type: "timeseries", async render() {} });
+    const runtime = createDashboardRuntime({
+      registry,
+      rangeStepPolicy: { stepOptions: [10, 30, 60, 300, 600], maxPointsPerSeries: 10000 },
+      onEvent: (event) => events.push(event),
+    });
+    const dashboard = makeDashboard({ stepSeconds: 30 });
+
+    for (const timeRange of ["now-7d", "now-90d", "now-24h"]) {
+      const session = runtime.createSession({
+        ...dashboard,
+        timeRange: { type: "relative", value: timeRange },
+      });
+      runtime.registerWidgetTargets({ w1: {} });
+      await runtime.executeAllWidgets({ session, context: { traceId: "trace" } });
+    }
+
+    assert.deepEqual(steps, [300, undefined, 30]);
+    assert.deepEqual(events.filter((event) => event.type === "widget.execute.completed").map(
+      ({ rangeStep }) => [rangeStep.effectiveSeconds, rangeStep.adjusted],
+    ), [[300, true], [undefined, true], [30, false]]);
+    assert.equal(dashboard.stepSeconds, 30);
+  });
+
   test("validateDashboard uses registry-known adapters", () => {
     const registry = createAdapterRegistry();
     registry.registerDatasource({

@@ -12,6 +12,31 @@ function makeTimeRange() {
 }
 
 describe("createGrpcDatasourceAdapter", () => {
+  test("forwards configured steps and preserves datasource error details", async () => {
+    const error = {
+      code: "SENSOR_UNAVAILABLE",
+      message: "Sensor unavailable",
+      details: { sensorId: "sensor-1" },
+      retriable: false,
+    };
+    const adapter = createGrpcDatasourceAdapter({
+      id: "grpc",
+      supportsRangeStep: true,
+      client: {
+        async query(request) {
+          assert.equal(request.stepSeconds, 30);
+          return { status: "error", frames: [], error };
+        },
+      },
+    });
+    assert.equal(adapter.capabilities.supportsRangeStep, true);
+    const result = await adapter.query({
+      metric: "cpu",
+      timeRange: makeTimeRange(),
+      stepSeconds: 30,
+    }, makeContext());
+    assert.deepEqual(result.error, error);
+  });
   test("adapter id matches options.id", () => {
     const adapter = createGrpcDatasourceAdapter({
       id: "grpc",

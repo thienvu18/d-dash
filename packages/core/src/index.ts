@@ -31,6 +31,8 @@ export {
 } from "./migrations.js";
 
 export type {
+  RangeStepPolicy,
+  ResolvedRangeStep,
   ResolvedTimeRange,
   ResolvedVariables,
   ResolvedWidgetExecutionRequest,
@@ -42,6 +44,7 @@ export type {
 
 export {
   resolveDashboardTimeRange,
+  resolveRangeStep,
   resolveWidgetTimeRange,
 } from "./runtime.js";
 
