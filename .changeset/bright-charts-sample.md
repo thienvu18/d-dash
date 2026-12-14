@@ -1,6 +1,6 @@
 ---
-"@d-dash/core": minor
-"@d-dash/datasource-grpc": minor
+"@d-dash/core": patch
+"@d-dash/datasource-grpc": patch
 ---
 
 Support optional dashboard and widget query steps in seconds, with host-defined
