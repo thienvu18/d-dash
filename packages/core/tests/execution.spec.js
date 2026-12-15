@@ -22,6 +22,23 @@ function makeWidget(overrides = {}) {
 }
 
 describe("buildWidgetExecutionRequest", () => {
+  test("resolves the widget step before the dashboard step", () => {
+    const build = (widget, dashboardStepSeconds) => buildWidgetExecutionRequest({
+      dashboardId: "demo",
+      dashboardStepSeconds,
+      dashboardTimeRange: { from: 0, to: 3600000, source: "dashboard" },
+      widget: makeWidget(widget),
+      context: { traceId: "trace-step" },
+    });
+
+    assert.deepEqual(build({}, 30).resolvedStep, { seconds: 30, source: "dashboard" });
+    assert.deepEqual(build({ stepSeconds: 120 }, 30).resolvedStep, {
+      seconds: 120,
+      source: "widget",
+    });
+    assert.equal("resolvedStep" in build({}, undefined), false);
+  });
+
   test("inherits dashboard time range by default", () => {
     const dashboardTimeRange = { from: 100, to: 200, source: "dashboard" };
     const request = buildWidgetExecutionRequest({
@@ -203,6 +220,45 @@ describe("executeWidgetQuery", () => {
       }),
       /does not support ad-hoc filters/,
     );
+  });
+
+  test("applies supportsRangeStep like other request capabilities", async () => {
+    const seen = [];
+    const run = (supportsRangeStep, resolvedStep) => {
+      const registry = createAdapterRegistry();
+      registry.registerDatasource({
+        id: "metrics",
+        capabilities: supportsRangeStep === undefined ? {} : { supportsRangeStep },
+        async query(request) {
+          seen.push("stepSeconds" in request ? request.stepSeconds : "none");
+          return { status: "success", frames: [] };
+        },
+      });
+      return executeWidgetQuery(registry, {
+        dashboardId: "system-overview",
+        widgetId: "w1",
+        datasourceId: "metrics",
+        query: { metric: "cpu.usage" },
+        visualization: { type: "timeseries" },
+        resolvedTimeRange: { from: 100, to: 200, source: "dashboard" },
+        resolvedStep,
+        context: { traceId: "trace-step" },
+      });
+    };
+
+    await run(true, { seconds: 60, source: "widget" });
+    await run(undefined, { seconds: 60, source: "dashboard" });
+    await run(false, { seconds: 60, source: "dashboard" });
+    await run(true, undefined);
+    assert.deepEqual(seen, [60, 60, "none", "none"]);
+
+    await assert.rejects(
+      run(false, { seconds: 60, source: "widget" }),
+      (error) =>
+        error.code === "CAPABILITY_MISMATCH" &&
+        /does not support query steps/.test(error.message),
+    );
+    assert.equal(seen.length, 4);
   });
 });
 

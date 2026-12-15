@@ -3,6 +3,7 @@ import type {
   DataFrame,
   DatasourceAdapter,
   DatasourceCapabilities,
+  DatasourceQueryError,
   DatasourceQueryRequest,
   DatasourceQueryResult,
   DDashErrorCode,
@@ -17,6 +18,8 @@ export type GrpcQueryEnvelope = {
   metric: string;
   from: number;
   to: number;
+  /** Resolved query step in seconds, forwarded when present. @experimental */
+  stepSeconds?: number;
   filters?: Record<string, unknown>;
   context?: {
     traceId?: string;
@@ -44,6 +47,7 @@ export type GrpcResponseEnvelope = {
   error?: {
     code?: string;
     message?: string;
+    details?: DatasourceQueryError["error"]["details"];
     retriable?: boolean;
   };
 };
@@ -85,6 +89,12 @@ export type GrpcDatasourceClient = {
 export type GrpcDatasourceAdapterOptions = {
   id: string;
   client: GrpcDatasourceClient;
+  /**
+   * Declares that the backend honors `GrpcQueryEnvelope.stepSeconds`.
+   * Exposed as the `supportsRangeStep` capability.
+   * @experimental
+   */
+  supportsRangeStep?: boolean;
 };
 
 const DEFAULT_VISUALIZATIONS: VisualizationKind[] = [
@@ -176,6 +186,7 @@ export function createGrpcDatasourceAdapter(
 ): DatasourceAdapter {
   const capabilities: DatasourceCapabilities = {
     ...BASE_CAPABILITIES,
+    ...(options.supportsRangeStep === undefined ? {} : { supportsRangeStep: options.supportsRangeStep }),
     ...(options.client.getMetrics ? { supportsMetadataDiscovery: true } : {}),
     ...(options.client.searchMetrics ? { supportsMetricSearch: true } : {}),
   };
@@ -241,6 +252,7 @@ export function createGrpcDatasourceAdapter(
         metric: request.metric,
         from: request.timeRange.from,
         to: request.timeRange.to,
+        ...(request.stepSeconds === undefined ? {} : { stepSeconds: request.stepSeconds }),
         ...(request.filters
           ? { filters: request.filters as Record<string, unknown> }
           : {}),
@@ -269,6 +281,7 @@ export function createGrpcDatasourceAdapter(
             message:
               response.error?.message ??
               "Datasource returned a gRPC error response.",
+            ...(response.error?.details === undefined ? {} : { details: response.error.details }),
             retriable:
               typeof response.error?.retriable === "boolean"
                 ? response.error.retriable

@@ -10,6 +10,7 @@ export type ValidationIssueCode =
   | "SCHEMA_UNSUPPORTED_VERSION"
   | "REQUIRED_FIELD_MISSING"
   | "INVALID_TIME_RANGE"
+  | "INVALID_STEP_SECONDS"
   | "DUPLICATE_LAYOUT_ID"
   | "DUPLICATE_WIDGET_ID"
   | "LAYOUT_REF_NOT_FOUND"
@@ -43,6 +44,16 @@ export type DashboardValidationOptions = {
   allowUnknownMetrics?: boolean;
 };
 
+function checkStepSeconds(value: number | undefined, path: string, issues: ValidationIssue[]): void {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
+    issues.push({
+      code: "INVALID_STEP_SECONDS",
+      path,
+      message: "stepSeconds must be a positive integer.",
+    });
+  }
+}
+
 /**
  * Validates persisted dashboard contracts and optional runtime-registered references.
  * Returns a deterministic list of issues without throwing.
@@ -52,6 +63,7 @@ export function validatePersistedDashboard(
   options: DashboardValidationOptions = {},
 ): ValidationResult {
   const issues: ValidationIssue[] = [];
+  checkStepSeconds(dashboard.stepSeconds, "stepSeconds", issues);
 
   if (dashboard.schemaVersion !== 1) {
     issues.push({
@@ -181,6 +193,7 @@ export function validatePersistedDashboard(
       });
     }
 
+    checkStepSeconds(widget.stepSeconds, `${pathPrefix}.stepSeconds`, issues);
     if (!isNonEmptyString(widget.query?.metric)) {
       issues.push({
         code: "REQUIRED_FIELD_MISSING",

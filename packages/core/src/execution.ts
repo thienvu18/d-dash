@@ -9,6 +9,7 @@ import type { JsonObject } from "./json";
 import type { AdapterRegistry } from "./registry";
 import {
   resolveWidgetTimeRange,
+  type ResolvedStep,
   type ResolvedTimeRange,
   type ResolvedWidgetExecutionRequest,
   type RuntimeContext,
@@ -20,6 +21,8 @@ export type BuildWidgetExecutionRequestInput = {
   dashboardId: string;
   widget: PersistedWidget;
   dashboardTimeRange: ResolvedTimeRange;
+  /** Dashboard default step in seconds inherited by widgets without their own. */
+  dashboardStepSeconds?: number;
   context: RuntimeContext;
   now?: number;
 };
@@ -37,6 +40,8 @@ export type ExecuteWidgetInput<TTarget = unknown> = {
   dashboardId: string;
   widget: PersistedWidget;
   dashboardTimeRange: ResolvedTimeRange;
+  /** Dashboard default step in seconds inherited by widgets without their own. */
+  dashboardStepSeconds?: number;
   context: RuntimeContext;
   target: TTarget;
   now?: number;
@@ -62,10 +67,30 @@ export async function executeWidgetQuery(
     );
   }
 
+  // Like ad-hoc filters, a step the widget sets itself is rejected by adapters
+  // that declare no support. An inherited dashboard step is only a default, so
+  // it is dropped instead of failing every widget of that datasource.
+  const supportsRangeStep = adapter.capabilities?.supportsRangeStep;
+  if (
+    request.resolvedStep?.source === "widget" &&
+    supportsRangeStep === false
+  ) {
+    throw new CapabilityMismatchException(
+      "Datasource adapter does not support query steps.",
+      {
+        datasourceId: request.datasourceId,
+        widgetId: request.widgetId,
+      },
+    );
+  }
+
   const queryRequest: DatasourceQueryRequest = {
     metric: request.query.metric,
     timeRange: request.resolvedTimeRange,
     filters: request.query.filters,
+    ...(request.resolvedStep && supportsRangeStep !== false
+      ? { stepSeconds: request.resolvedStep.seconds }
+      : {}),
   };
 
   const result = await adapter.query(queryRequest, request.context);
@@ -104,6 +129,7 @@ export async function executeWidget<TTarget = unknown>(
     dashboardId: input.dashboardId,
     widget: input.widget,
     dashboardTimeRange: input.dashboardTimeRange,
+    dashboardStepSeconds: input.dashboardStepSeconds,
     context: input.context,
     now: input.now,
   });
@@ -134,6 +160,12 @@ export function buildWidgetExecutionRequest(
   );
 
   const vars = input.context.resolvedVariables;
+  const resolvedStep: ResolvedStep | undefined =
+    input.widget.stepSeconds !== undefined
+      ? { seconds: input.widget.stepSeconds, source: "widget" }
+      : input.dashboardStepSeconds !== undefined
+        ? { seconds: input.dashboardStepSeconds, source: "dashboard" }
+        : undefined;
 
   // Substitute $variableName occurrences in filter string values.
   const filters = vars
@@ -163,6 +195,7 @@ export function buildWidgetExecutionRequest(
     query: { ...input.widget.query, metric, filters },
     visualization: input.widget.visualization,
     resolvedTimeRange,
+    ...(resolvedStep ? { resolvedStep } : {}),
     options,
     display,
     context: input.context,

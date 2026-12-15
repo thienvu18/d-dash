@@ -27,6 +27,16 @@ function makeDashboard() {
 }
 
 describe("validatePersistedDashboard", () => {
+  test("rejects non-positive or non-integer steps in the persisted spec", () => {
+    const dashboard = makeDashboard();
+    dashboard.stepSeconds = 0;
+    dashboard.widgets[0].stepSeconds = 1.5;
+    const { issues } = validatePersistedDashboard(dashboard);
+    assert.deepEqual(issues.map(({ code, path }) => [code, path]), [
+      ["INVALID_STEP_SECONDS", "stepSeconds"],
+      ["INVALID_STEP_SECONDS", "widgets[0].stepSeconds"],
+    ]);
+  });
   test("returns ok for valid dashboard", () => {
     const dashboard = makeDashboard();
 

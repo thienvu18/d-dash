@@ -14,6 +14,16 @@ export type ResolvedTimeRange = {
 };
 
 /**
+ * Query step in seconds resolved for one widget execution.
+ * `source` tells whether the widget set it or inherited it from the dashboard.
+ * @experimental
+ */
+export type ResolvedStep = {
+  seconds: number;
+  source: "dashboard" | "widget";
+};
+
+/**
  * Resolved template variable values keyed by variable name.
  * Multi-value variables hold a string array; single-value variables hold a string.
  * @experimental
@@ -43,6 +53,8 @@ export type ResolvedWidgetExecutionRequest = {
   query: WidgetQuery;
   visualization: WidgetVisualization;
   resolvedTimeRange: ResolvedTimeRange;
+  /** @experimental */
+  resolvedStep?: ResolvedStep;
   options?: JsonObject;
   display?: WidgetDisplay;
   context: RuntimeContext;

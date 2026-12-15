@@ -568,6 +568,7 @@ export function createDashboardRuntime(
           dashboardId,
           widget,
           dashboardTimeRange: input.session.dashboardTimeRange,
+          dashboardStepSeconds: input.session.dashboard.stepSeconds,
           context: input.context,
           target: input.target,
         });

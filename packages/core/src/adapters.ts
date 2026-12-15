@@ -26,6 +26,13 @@ export type DataFrame = {
 export type DatasourceQueryRequest = {
   metric: string;
   timeRange: ResolvedTimeRange;
+  /**
+   * Resolved query step in seconds: the widget step, else the dashboard step.
+   * Only meaningful for range queries; adapters may ignore it. The adapter owns
+   * any point budget and may use a coarser step than requested.
+   * @experimental
+   */
+  stepSeconds?: number;
   filters?: JsonObject;
 };
 
@@ -70,6 +77,14 @@ export type MetricSearchResult = {
 
 /** Capability flags declared by datasource adapters. */
 export type DatasourceCapabilities = {
+  /**
+   * Whether the adapter honors `DatasourceQueryRequest.stepSeconds`.
+   * `false` rejects widgets that set their own step with `CAPABILITY_MISMATCH`
+   * and drops a step inherited from the dashboard. Hosts should only offer step
+   * controls when this is `true`.
+   * @experimental
+   */
+  supportsRangeStep?: boolean;
   supportsStreaming?: boolean;
   supportsAdHocFilters?: boolean;
   supportsMetadataDiscovery?: boolean;

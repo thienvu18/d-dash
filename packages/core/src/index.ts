@@ -31,6 +31,7 @@ export {
 } from "./migrations.js";
 
 export type {
+  ResolvedStep,
   ResolvedTimeRange,
   ResolvedVariables,
   ResolvedWidgetExecutionRequest,

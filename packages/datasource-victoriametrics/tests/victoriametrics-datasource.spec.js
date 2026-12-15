@@ -169,6 +169,38 @@ describe("createVictoriaMetricsDatasourceAdapter", () => {
     assert.equal(body.step, "15s");
   });
 
+  test("stepSeconds sets the step unless filters.step is present", async () => {
+    const { fetchFn, getLastRequest } = makeFetch({
+      status: "success",
+      data: { resultType: "matrix", result: [] },
+    });
+    const adapter = createVictoriaMetricsDatasourceAdapter({
+      id: "vm",
+      baseUrl: BASE_URL,
+      defaultStep: "60s",
+      fetch: fetchFn,
+    });
+
+    assert.equal(adapter.capabilities?.supportsRangeStep, true);
+
+    await adapter.query(
+      { metric: "up", timeRange: makeTimeRange(), stepSeconds: 300 },
+      makeContext(),
+    );
+    assert.equal(JSON.parse(getLastRequest().init.body).step, "300s");
+
+    await adapter.query(
+      {
+        metric: "up",
+        timeRange: makeTimeRange(),
+        stepSeconds: 300,
+        filters: { step: "15s" },
+      },
+      makeContext(),
+    );
+    assert.equal(JSON.parse(getLastRequest().init.body).step, "15s");
+  });
+
   test("matrix response normalizes to time + numeric fields", async () => {
     const { fetchFn } = makeFetch({
       status: "success",

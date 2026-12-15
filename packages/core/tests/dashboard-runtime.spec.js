@@ -59,6 +59,30 @@ function makeTwoWidgetDashboard() {
 }
 
 describe("createDashboardRuntime", () => {
+  test("forwards the dashboard step and lets widgets override it", async () => {
+    const registry = createAdapterRegistry();
+    const steps = [];
+    registry.registerDatasource({
+      id: "metrics",
+      capabilities: { supportsRangeStep: true },
+      async query({ stepSeconds }) {
+        steps.push(stepSeconds);
+        return { status: "success", frames: [] };
+      },
+    });
+    registry.registerVisualization({ type: "timeseries", async render() {} });
+    const runtime = createDashboardRuntime({ registry });
+    const dashboard = makeTwoWidgetDashboard();
+    dashboard.stepSeconds = 30;
+    dashboard.widgets[1].stepSeconds = 300;
+
+    const session = runtime.createSession(dashboard);
+    runtime.registerWidgetTargets({ w1: {}, w2: {} });
+    await runtime.executeAllWidgets({ session, context: { traceId: "trace" } });
+
+    assert.deepEqual(steps, [30, 300]);
+  });
+
   test("validateDashboard uses registry-known adapters", () => {
     const registry = createAdapterRegistry();
     registry.registerDatasource({

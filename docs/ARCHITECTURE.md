@@ -104,6 +104,10 @@ Examples:
 - supportsAdHocFilters
 - supportsMetadataDiscovery
 - supportsMetricSearch — enables paginated metric search with query, limit, and offset parameters
+- supportsRangeStep (`@experimental`) — honors `DatasourceQueryRequest.stepSeconds`. Follows the
+  `supportsAdHocFilters` rule: when `false`, a widget that sets its own step fails with
+  `CAPABILITY_MISMATCH`, and a step inherited from the dashboard is not sent. When undeclared the
+  step is sent and the adapter may ignore it. Hosts offer step controls only when it is `true`.
 
 2. Visualization capabilities
 
