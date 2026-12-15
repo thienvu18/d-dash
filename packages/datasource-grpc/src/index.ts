@@ -18,6 +18,7 @@ export type GrpcQueryEnvelope = {
   metric: string;
   from: number;
   to: number;
+  /** Resolved query step in seconds, forwarded when present. @experimental */
   stepSeconds?: number;
   filters?: Record<string, unknown>;
   context?: {
@@ -86,9 +87,14 @@ export type GrpcDatasourceClient = {
 
 /** Configuration options for creating the gRPC datasource adapter. */
 export type GrpcDatasourceAdapterOptions = {
-  supportsRangeStep?: boolean;
   id: string;
   client: GrpcDatasourceClient;
+  /**
+   * Declares that the backend honors `GrpcQueryEnvelope.stepSeconds`.
+   * Exposed as the `supportsRangeStep` capability.
+   * @experimental
+   */
+  supportsRangeStep?: boolean;
 };
 
 const DEFAULT_VISUALIZATIONS: VisualizationKind[] = [

@@ -28,6 +28,7 @@ Optional fields:
 2. meta.tags
 3. meta.folder
 4. meta.tenant
+5. stepSeconds (`@experimental`): default range-query step in seconds, inherited by widgets
 5. variables (`@experimental`)
 6. extensions
 
@@ -63,7 +64,8 @@ Optional fields:
 1. display.title
 2. display.description
 3. timeRange (widget override)
-4. options
+4. stepSeconds (`@experimental`, widget override of the dashboard step, placed next to timeRange)
+5. options
 
 Rule: id is stable identity, display.title is mutable presentation text.
 
@@ -212,7 +214,11 @@ Runtime shape:
 3. datasourceId
 4. query (with filter values substituted when `resolvedVariables` is present)
 5. resolvedTimeRange
-6. context (traceId, abort signal, optional feature flags, optional `resolvedVariables`)
+6. resolvedStep (`@experimental`, optional): `{ seconds, source }`, where source is `widget` or `dashboard`
+7. context (traceId, abort signal, optional feature flags, optional `resolvedVariables`)
+
+The datasource receives `resolvedStep.seconds` as `DatasourceQueryRequest.stepSeconds`,
+subject to the `supportsRangeStep` capability (see ARCHITECTURE.md, Capability Model).
 
 ## 3.3 Datasource Result Envelope
 
@@ -249,9 +255,10 @@ A dashboard is valid only if all conditions are true:
 7. each widget.visualization.type exists in registry at runtime load.
 8. metric and visualization compatibility check passes when metric metadata exists.
 9. timeRange inputs are structurally valid.
-10. variable names match `/^[a-zA-Z_][a-zA-Z0-9_]*$/` and are unique.
-11. `custom` variables have a non-empty `options` array.
-12. `query` variables have non-empty `datasource` and `query` strings, and the datasource is registered.
+10. dashboard and widget `stepSeconds`, when present, are positive integers (`INVALID_STEP_SECONDS`).
+11. variable names match `/^[a-zA-Z_][a-zA-Z0-9_]*$/` and are unique.
+12. `custom` variables have a non-empty `options` array.
+13. `query` variables have non-empty `datasource` and `query` strings, and the datasource is registered.
 
 ## 6. Compatibility and Extensibility
 

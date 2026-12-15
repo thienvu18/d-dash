@@ -36,7 +36,6 @@ export type WidgetDisplay = {
 /** Widget query payload persisted in dashboard JSON. */
 export type WidgetQuery = {
   metric: string;
-  stepSeconds?: number;
   filters?: JsonObject;
 };
 
@@ -66,6 +65,12 @@ export type PersistedWidget = {
   visualization: WidgetVisualization;
   display?: WidgetDisplay;
   timeRange?: PersistedTimeRange;
+  /**
+   * Optional query step in seconds for range queries. Overrides the dashboard
+   * `stepSeconds`; when omitted the widget inherits it, like `timeRange`.
+   * @experimental
+   */
+  stepSeconds?: number;
   options?: JsonObject;
 };
 
@@ -126,6 +131,12 @@ export type PersistedDashboard = {
   dashboardId: string;
   meta: DashboardMeta;
   timeRange: PersistedTimeRange;
+  /**
+   * Optional default query step in seconds for range queries. Widgets inherit
+   * it unless they set their own `stepSeconds`. Omit it to let each datasource
+   * choose its own step.
+   * @experimental
+   */
   stepSeconds?: number;
   layout: LayoutItem[];
   widgets: PersistedWidget[];

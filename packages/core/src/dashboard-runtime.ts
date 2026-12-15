@@ -4,17 +4,11 @@ import type {
   MetricSearchResult,
 } from "./adapters";
 import type { DDashError } from "./errors";
-import {
-  buildWidgetExecutionRequest,
-  executeResolvedWidget,
-  substituteVariableInString,
-} from "./execution.js";
+import { executeWidget as executeWidgetOperation, substituteVariableInString } from "./execution.js";
 import type { JsonObject } from "./json";
 import type { AdapterRegistry } from "./registry";
 import {
   resolveDashboardTimeRange,
-  type RangeStepPolicy,
-  type ResolvedRangeStep,
   type ResolvedTimeRange,
   type ResolvedVariables,
   type RuntimeContext,
@@ -40,7 +34,6 @@ export type RuntimeEvent =
       dashboardId: string;
       durationMs: number;
       status: "success" | "partial" | "error";
-      rangeStep?: ResolvedRangeStep;
       /** Resolved (variable-substituted) display properties for this widget. */
       resolvedDisplay?: { title?: string; description?: string };
     }
@@ -57,7 +50,6 @@ export type RuntimeEventHandler = (event: RuntimeEvent) => void;
 /** Options for creating dashboard runtime orchestration. */
 export type DashboardRuntimeOptions = {
   registry: AdapterRegistry;
-  rangeStepPolicy?: RangeStepPolicy;
   now?: () => number;
   /** Optional observer called for each widget execution lifecycle event. */
   onEvent?: RuntimeEventHandler;
@@ -571,18 +563,15 @@ export function createDashboardRuntime(
 
       const startMs = Date.now();
       try {
-        const supportsRangeStep = options.registry.getDatasource(widget.datasource)
-          ?.capabilities?.supportsRangeStep;
-        const request = buildWidgetExecutionRequest({
+        const result = await executeWidgetOperation({
+          registry: options.registry,
           dashboardId,
           widget,
-          dashboardStepSeconds: input.session.dashboard.stepSeconds,
-          rangeStepPolicy: options.rangeStepPolicy,
-          rangeStepEnabled: options.rangeStepPolicy ? supportsRangeStep === true : supportsRangeStep,
           dashboardTimeRange: input.session.dashboardTimeRange,
+          dashboardStepSeconds: input.session.dashboard.stepSeconds,
           context: input.context,
+          target: input.target,
         });
-        const result = await executeResolvedWidget(options.registry, request, input.target);
 
         emit?.({
           type: "widget.execute.completed",
@@ -590,7 +579,6 @@ export function createDashboardRuntime(
           dashboardId,
           durationMs: Date.now() - startMs,
           status: result.status,
-          ...(request.rangeStep ? { rangeStep: request.rangeStep } : {}),
           resolvedDisplay: widget.display
             ? {
                 title:

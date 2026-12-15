@@ -13,39 +13,15 @@ export type ResolvedTimeRange = {
   source: "dashboard" | "widget";
 };
 
-export type RangeStepPolicy = {
-  stepOptions: readonly number[];
-  maxPointsPerSeries: number;
+/**
+ * Query step in seconds resolved for one widget execution.
+ * `source` tells whether the widget set it or inherited it from the dashboard.
+ * @experimental
+ */
+export type ResolvedStep = {
+  seconds: number;
+  source: "dashboard" | "widget";
 };
-
-export type ResolvedRangeStep = {
-  requestedSeconds?: number;
-  effectiveSeconds?: number;
-  adjusted: boolean;
-};
-
-/** Resolves a configured step against the effective query range and host budget. */
-export function resolveRangeStep(
-  range: Pick<ResolvedTimeRange, "from" | "to">,
-  requestedSeconds?: number,
-  policy?: RangeStepPolicy,
-): ResolvedRangeStep {
-  if (range.from >= range.to || requestedSeconds === undefined) {
-    return { adjusted: false };
-  }
-  const durationSeconds = (range.to - range.from) / 1000;
-  if (!policy || Math.ceil(durationSeconds / requestedSeconds) <= policy.maxPointsPerSeries) {
-    return { requestedSeconds, effectiveSeconds: requestedSeconds, adjusted: false };
-  }
-  const allowed = policy.stepOptions.filter(
-    (step) => Math.ceil(durationSeconds / step) <= policy.maxPointsPerSeries,
-  );
-  return {
-    requestedSeconds,
-    effectiveSeconds: allowed.length ? Math.min(...allowed) : undefined,
-    adjusted: true,
-  };
-}
 
 /**
  * Resolved template variable values keyed by variable name.
@@ -77,7 +53,8 @@ export type ResolvedWidgetExecutionRequest = {
   query: WidgetQuery;
   visualization: WidgetVisualization;
   resolvedTimeRange: ResolvedTimeRange;
-  rangeStep?: ResolvedRangeStep;
+  /** @experimental */
+  resolvedStep?: ResolvedStep;
   options?: JsonObject;
   display?: WidgetDisplay;
   context: RuntimeContext;

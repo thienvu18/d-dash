@@ -193,7 +193,7 @@ export function validatePersistedDashboard(
       });
     }
 
-    checkStepSeconds(widget.query?.stepSeconds, `${pathPrefix}.query.stepSeconds`, issues);
+    checkStepSeconds(widget.stepSeconds, `${pathPrefix}.stepSeconds`, issues);
     if (!isNonEmptyString(widget.query?.metric)) {
       issues.push({
         code: "REQUIRED_FIELD_MISSING",

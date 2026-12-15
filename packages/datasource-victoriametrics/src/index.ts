@@ -40,7 +40,10 @@ export type VictoriaMetricsDatasourceAdapterOptions = {
   baseUrl: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
-  /** Default `step` for range queries when caller does not provide one via filters.step. */
+  /**
+   * Default `step` for range queries when the caller provides neither
+   * `filters.step` nor `stepSeconds`.
+   */
   defaultStep?: string;
   /** Metric discovery path. Defaults to `/api/v1/label/__name__/values`. */
   metricsPath?: string;
@@ -70,6 +73,7 @@ type VmSuccessEnvelope = {
 };
 
 const CAPABILITIES: DatasourceCapabilities = {
+  supportsRangeStep: true,
   supportsAdHocFilters: true,
   supportsMetadataDiscovery: true,
   supportsMetricSearch: true,
@@ -92,13 +96,19 @@ function shouldUseInstantQuery(filters?: Record<string, unknown>): boolean {
   return mode === "instant";
 }
 
+// Precedence: filters.step (adapter-specific, kept for existing dashboards),
+// then the core stepSeconds, then the adapter default.
 function resolveStep(
   filters: Record<string, unknown> | undefined,
+  stepSeconds: number | undefined,
   defaultStep: string,
 ): string {
   const step = filters?.step;
   if (typeof step === "string" && step.trim() !== "") {
     return step;
+  }
+  if (stepSeconds !== undefined) {
+    return `${stepSeconds}s`;
   }
   return defaultStep;
 }
@@ -308,7 +318,7 @@ export function createVictoriaMetricsDatasourceAdapter(
       } else {
         payload.start = Math.floor(request.timeRange.from / 1000);
         payload.end = Math.floor(request.timeRange.to / 1000);
-        payload.step = resolveStep(filters, defaultStep);
+        payload.step = resolveStep(filters, request.stepSeconds, defaultStep);
       }
 
       if (context.traceId) {

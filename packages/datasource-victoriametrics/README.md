@@ -21,6 +21,14 @@ Query mode handling:
 - range mode (default): `/api/v1/query_range`
 - instant mode (`filters.mode === "instant"`): `/api/v1/query`
 
+Range step precedence:
+
+1. `filters.step` (duration string such as `"15s"`), kept for existing dashboards.
+2. `stepSeconds` from the core query request (widget step, else dashboard step).
+3. The `defaultStep` option.
+
+The adapter declares `supportsRangeStep: true`.
+
 Responses are normalized to d-dash frames (`time` + numeric value fields), preserving metric labels as field labels.
 
 ## Metric discovery

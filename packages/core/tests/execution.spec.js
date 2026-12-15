@@ -22,36 +22,23 @@ function makeWidget(overrides = {}) {
 }
 
 describe("buildWidgetExecutionRequest", () => {
-  test("resolves inherited and widget steps against the effective range", () => {
-    const build = (days, widget, rangeStepPolicy = {
-      stepOptions: [10, 30, 60, 300, 600],
-      maxPointsPerSeries: 10000,
-    }) => buildWidgetExecutionRequest({
+  test("resolves the widget step before the dashboard step", () => {
+    const build = (widget, dashboardStepSeconds) => buildWidgetExecutionRequest({
       dashboardId: "demo",
-      dashboardStepSeconds: 30,
-      dashboardTimeRange: { from: 0, to: days * 86400000, source: "dashboard" },
-      rangeStepPolicy,
+      dashboardStepSeconds,
+      dashboardTimeRange: { from: 0, to: 3600000, source: "dashboard" },
       widget: makeWidget(widget),
       context: { traceId: "trace-step" },
     });
 
-    assert.deepEqual(build(1).rangeStep, {
-      requestedSeconds: 30, effectiveSeconds: 30, adjusted: false,
+    assert.deepEqual(build({}, 30).resolvedStep, { seconds: 30, source: "dashboard" });
+    assert.deepEqual(build({ stepSeconds: 120 }, 30).resolvedStep, {
+      seconds: 120,
+      source: "widget",
     });
-    assert.deepEqual(build(7).rangeStep, {
-      requestedSeconds: 30, effectiveSeconds: 300, adjusted: true,
-    });
-    assert.deepEqual(build(90).rangeStep, {
-      requestedSeconds: 30, effectiveSeconds: undefined, adjusted: true,
-    });
-    assert.deepEqual(build(90, {
-      query: { metric: "cpu", stepSeconds: 120 },
-      timeRange: { type: "absolute", from: 0, to: 3600000 },
-    }).rangeStep, {
-      requestedSeconds: 120, effectiveSeconds: 120, adjusted: false,
-    });
-    assert.equal(build(0).rangeStep, undefined);
+    assert.equal("resolvedStep" in build({}, undefined), false);
   });
+
   test("inherits dashboard time range by default", () => {
     const dashboardTimeRange = { from: 100, to: 200, source: "dashboard" };
     const request = buildWidgetExecutionRequest({
@@ -233,6 +220,45 @@ describe("executeWidgetQuery", () => {
       }),
       /does not support ad-hoc filters/,
     );
+  });
+
+  test("applies supportsRangeStep like other request capabilities", async () => {
+    const seen = [];
+    const run = (supportsRangeStep, resolvedStep) => {
+      const registry = createAdapterRegistry();
+      registry.registerDatasource({
+        id: "metrics",
+        capabilities: supportsRangeStep === undefined ? {} : { supportsRangeStep },
+        async query(request) {
+          seen.push("stepSeconds" in request ? request.stepSeconds : "none");
+          return { status: "success", frames: [] };
+        },
+      });
+      return executeWidgetQuery(registry, {
+        dashboardId: "system-overview",
+        widgetId: "w1",
+        datasourceId: "metrics",
+        query: { metric: "cpu.usage" },
+        visualization: { type: "timeseries" },
+        resolvedTimeRange: { from: 100, to: 200, source: "dashboard" },
+        resolvedStep,
+        context: { traceId: "trace-step" },
+      });
+    };
+
+    await run(true, { seconds: 60, source: "widget" });
+    await run(undefined, { seconds: 60, source: "dashboard" });
+    await run(false, { seconds: 60, source: "dashboard" });
+    await run(true, undefined);
+    assert.deepEqual(seen, [60, 60, "none", "none"]);
+
+    await assert.rejects(
+      run(false, { seconds: 60, source: "widget" }),
+      (error) =>
+        error.code === "CAPABILITY_MISMATCH" &&
+        /does not support query steps/.test(error.message),
+    );
+    assert.equal(seen.length, 4);
   });
 });
 
