@@ -54,6 +54,26 @@ function makeAbortFetch() {
 // ---------------------------------------------------------------------------
 
 describe("createRestDatasourceAdapter", () => {
+  test("rejects an aggregate request before calling fetch", async () => {
+    const { fetchFn, getLastRequest } = makeFetch({});
+    const adapter = createRestDatasourceAdapter({
+      id: "metrics",
+      baseUrl: BASE_URL,
+      fetch: fetchFn,
+    });
+
+    const result = await adapter.query({
+      metrics: ["sensor-1", "sensor-2"],
+      aggregation: "avg",
+      timeRange: makeTimeRange(),
+    }, makeContext());
+
+    assert.equal(result.status, "error");
+    assert.equal(result.error.code, "CAPABILITY_MISMATCH");
+    assert.equal(result.error.retriable, false);
+    assert.equal(getLastRequest(), null);
+  });
+
   test("adapter id matches options.id", () => {
     const adapter = createRestDatasourceAdapter({
       id: "metrics",

@@ -58,6 +58,76 @@ describe("validatePersistedDashboard", () => {
     assert.equal(result.issues.length, 0);
   });
 
+  test("accepts an aggregate query with distinct known metrics", () => {
+    const dashboard = makeDashboard();
+    dashboard.widgets[0].query = {
+      metrics: ["cpu.usage.a", "cpu.usage.b"],
+      aggregation: "avg",
+      filters: { host: "*" },
+    };
+    const knownMetrics = dashboard.widgets[0].query.metrics.map((id) => ({
+      id,
+      name: id,
+      unit: "percent",
+      datasource: "metrics",
+      supportedVisualizations: ["timeseries"],
+    }));
+
+    assert.deepEqual(validatePersistedDashboard(dashboard, { knownMetrics }), {
+      ok: true,
+      issues: [],
+    });
+  });
+
+  test("rejects mixed, incomplete, or invalid aggregate queries", () => {
+    const metrics = ["cpu.usage.a", "cpu.usage.b"];
+    const cases = [
+      [{ metric: "cpu.usage", metrics, aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics"],
+      [{ metric: undefined, metrics, aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics"],
+      [{ metric: "cpu.usage", aggregation: "avg" }, "INVALID_QUERY_AGGREGATION", "aggregation"],
+      [{ metrics }, "INVALID_QUERY_AGGREGATION", "aggregation"],
+      [{ aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics"],
+      [{ metrics: "cpu.usage", aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics"],
+      [{ metrics: ["cpu.usage.a"], aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics"],
+      [{ metrics: ["cpu.usage.a", "cpu.usage.a"], aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics[1]"],
+      [{ metrics: ["cpu.usage.a", ""], aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics[1]"],
+      [{ metrics: ["cpu.usage.a", 42], aggregation: "avg" }, "INVALID_QUERY_METRICS", "metrics[1]"],
+      [{ metrics, aggregation: "max" }, "INVALID_QUERY_AGGREGATION", "aggregation"],
+    ];
+
+    for (const [query, code, path] of cases) {
+      const dashboard = makeDashboard();
+      dashboard.widgets[0].query = query;
+      const result = validatePersistedDashboard(dashboard);
+      assert.equal(result.ok, false);
+      assert.deepEqual(result.issues.map(({ code, path }) => [code, path]), [
+        [code, `widgets[0].query.${path}`],
+      ]);
+    }
+  });
+
+  test("reports unknown and incompatible aggregate metrics at their element paths", () => {
+    const dashboard = makeDashboard();
+    dashboard.widgets[0].query = {
+      metrics: ["cpu.unknown", "cpu.gauge"],
+      aggregation: "avg",
+    };
+    const knownMetrics = [{
+      id: "cpu.gauge",
+      name: "CPU Usage",
+      unit: "percent",
+      datasource: "metrics",
+      supportedVisualizations: ["gauge"],
+    }];
+
+    const result = validatePersistedDashboard(dashboard, { knownMetrics });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.issues.map(({ code, path }) => [code, path]), [
+      ["METRIC_NOT_FOUND", "widgets[0].query.metrics[0]"],
+      ["METRIC_VISUALIZATION_MISMATCH", "widgets[0].query.metrics[1]"],
+    ]);
+  });
+
   test("reports duplicate ids and bad references", () => {
     const dashboard = makeDashboard();
     dashboard.layout.push({ id: "w1", x: 0, y: 4, w: 6, h: 4 });

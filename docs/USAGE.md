@@ -89,7 +89,9 @@ Recommended host lifecycle:
 
 ## 6. Template Variables (`@experimental`)
 
-Template variables substitute `$variableName` tokens in widget query filters and other query variable queries at execution time, enabling chained variables.
+Template variables substitute `$variableName` tokens in widget query metric IDs,
+including each ID in an aggregate query, and in widget query filters. Query
+variables also support substitution so they can depend on each other.
 
 ### Defining variables in the dashboard schema
 

@@ -340,6 +340,18 @@ export function createRestDatasourceAdapter(
       request: DatasourceQueryRequest,
       context: RuntimeContext,
     ): Promise<DatasourceQueryResult> {
+      if (request.aggregation !== undefined) {
+        return {
+          status: "error",
+          frames: [],
+          error: {
+            code: "CAPABILITY_MISMATCH",
+            message: `REST datasource '${options.id}' does not support metric aggregation.`,
+            retriable: false,
+          },
+        };
+      }
+
       const envelope: RestQueryEnvelope = {
         metric: request.metric,
         from: request.timeRange.from,

@@ -5,6 +5,7 @@ export type { DDashError, DDashErrorCode } from "./errors";
 export type {
   DashboardMeta,
   LayoutItem,
+  MetricAggregation,
   MetricDefinition,
   PersistedCustomVariable,
   PersistedDashboard,

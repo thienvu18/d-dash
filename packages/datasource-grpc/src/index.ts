@@ -13,9 +13,20 @@ import type {
   VisualizationKind,
 } from "@d-dash/core";
 
+// Keep gRPC wire types usable with core 0.4.2 declarations.
+type MetricAggregation = "avg";
+
 /** Wire-format query envelope forwarded to gRPC datasource backends. */
-export type GrpcQueryEnvelope = {
-  metric: string;
+export type GrpcQueryEnvelope = (
+  | { metric: string; metrics?: never; aggregation?: never }
+  | {
+      metric?: never;
+      /** Metric IDs forwarded for aggregation. @experimental */
+      metrics: string[];
+      /** Aggregation forwarded to the backend. @experimental */
+      aggregation: MetricAggregation;
+    }
+) & {
   from: number;
   to: number;
   /** Resolved query step in seconds, forwarded when present. @experimental */
@@ -95,6 +106,11 @@ export type GrpcDatasourceAdapterOptions = {
    * @experimental
    */
   supportsRangeStep?: boolean;
+  /**
+   * Aggregations supported by the backend and exposed in adapter capabilities.
+   * @experimental
+   */
+  supportsMetricAggregation?: readonly MetricAggregation[];
 };
 
 const DEFAULT_VISUALIZATIONS: VisualizationKind[] = [
@@ -187,6 +203,9 @@ export function createGrpcDatasourceAdapter(
   const capabilities: DatasourceCapabilities = {
     ...BASE_CAPABILITIES,
     ...(options.supportsRangeStep === undefined ? {} : { supportsRangeStep: options.supportsRangeStep }),
+    ...(options.supportsMetricAggregation === undefined
+      ? {}
+      : { supportsMetricAggregation: options.supportsMetricAggregation }),
     ...(options.client.getMetrics ? { supportsMetadataDiscovery: true } : {}),
     ...(options.client.searchMetrics ? { supportsMetricSearch: true } : {}),
   };
@@ -249,7 +268,9 @@ export function createGrpcDatasourceAdapter(
       context: RuntimeContext,
     ): Promise<DatasourceQueryResult> {
       const envelope: GrpcQueryEnvelope = {
-        metric: request.metric,
+        ...(request.aggregation === undefined
+          ? { metric: request.metric }
+          : { metrics: request.metrics, aggregation: request.aggregation }),
         from: request.timeRange.from,
         to: request.timeRange.to,
         ...(request.stepSeconds === undefined ? {} : { stepSeconds: request.stepSeconds }),

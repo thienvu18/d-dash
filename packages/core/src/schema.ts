@@ -33,9 +33,23 @@ export type WidgetDisplay = {
   description?: string;
 };
 
+/**
+ * Aggregation kinds supported by multi-metric widget queries.
+ * @experimental
+ */
+export type MetricAggregation = "avg";
+
 /** Widget query payload persisted in dashboard JSON. */
-export type WidgetQuery = {
-  metric: string;
+export type WidgetQuery = (
+  | { metric: string; metrics?: never; aggregation?: never }
+  | {
+      metric?: never;
+      /** Metric IDs to aggregate. Requires at least two distinct IDs. @experimental */
+      metrics: string[];
+      /** Aggregation to apply to the selected metrics. @experimental */
+      aggregation: MetricAggregation;
+    }
+) & {
   filters?: JsonObject;
 };
 
@@ -141,8 +155,8 @@ export type PersistedDashboard = {
   layout: LayoutItem[];
   widgets: PersistedWidget[];
   /**
-   * Optional template variables. Values are resolved at session creation time
-   * and substituted into widget query filters using $variableName syntax.
+   * Optional template variables. Resolved values are substituted into widget
+   * query metric IDs and filters using $variableName syntax.
    * @experimental
    */
   variables?: PersistedVariable[];

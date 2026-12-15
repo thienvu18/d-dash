@@ -53,11 +53,23 @@ export async function executeWidgetQuery(
   request: ResolvedWidgetExecutionRequest,
 ): Promise<DatasourceQueryResult> {
   const adapter = registry.requireDatasource(request.datasourceId);
+  const { query } = request;
 
   if (
-    request.query.filters &&
-    adapter.capabilities?.supportsAdHocFilters === false
+    query.aggregation !== undefined &&
+    !adapter.capabilities?.supportsMetricAggregation?.includes(query.aggregation)
   ) {
+    throw new MetricAggregationCapabilityMismatchException(
+      `Datasource adapter does not support metric aggregation '${query.aggregation}'.`,
+      {
+        datasourceId: request.datasourceId,
+        widgetId: request.widgetId,
+        aggregation: query.aggregation,
+      },
+    );
+  }
+
+  if (query.filters && adapter.capabilities?.supportsAdHocFilters === false) {
     throw new CapabilityMismatchException(
       "Datasource adapter does not support ad-hoc filters.",
       {
@@ -85,9 +97,11 @@ export async function executeWidgetQuery(
   }
 
   const queryRequest: DatasourceQueryRequest = {
-    metric: request.query.metric,
+    ...(query.aggregation === undefined
+      ? { metric: query.metric }
+      : { metrics: query.metrics, aggregation: query.aggregation }),
     timeRange: request.resolvedTimeRange,
-    filters: request.query.filters,
+    filters: query.filters,
     ...(request.resolvedStep && supportsRangeStep !== false
       ? { stepSeconds: request.resolvedStep.seconds }
       : {}),
@@ -160,6 +174,7 @@ export function buildWidgetExecutionRequest(
   );
 
   const vars = input.context.resolvedVariables;
+  const { query } = input.widget;
   const resolvedStep: ResolvedStep | undefined =
     input.widget.stepSeconds !== undefined
       ? { seconds: input.widget.stepSeconds, source: "widget" }
@@ -169,14 +184,23 @@ export function buildWidgetExecutionRequest(
 
   // Substitute $variableName occurrences in filter string values.
   const filters = vars
-    ? substituteVariablesInJsonObject(input.widget.query.filters, vars)
-    : input.widget.query.filters;
+    ? substituteVariablesInJsonObject(query.filters, vars)
+    : query.filters;
 
-  // Also substitute variables in the metric field so queries like `{ metric: '$host' }` work.
-  const metric =
-    vars && typeof input.widget.query.metric === "string"
-      ? substituteVariableInString(input.widget.query.metric, vars)
-      : input.widget.query.metric;
+  let resolvedQuery = { ...query, filters };
+  if (vars && query.aggregation !== undefined) {
+    resolvedQuery = {
+      ...query,
+      metrics: query.metrics.map((metric) => substituteVariableInString(metric, vars)),
+      filters,
+    };
+  } else if (vars && typeof query.metric === "string") {
+    resolvedQuery = {
+      ...query,
+      metric: substituteVariableInString(query.metric, vars),
+      filters,
+    };
+  }
 
   const options =
     vars && input.widget.options
@@ -192,7 +216,7 @@ export function buildWidgetExecutionRequest(
     dashboardId: input.dashboardId,
     widgetId: input.widget.id,
     datasourceId: input.widget.datasource,
-    query: { ...input.widget.query, metric, filters },
+    query: resolvedQuery,
     visualization: input.widget.visualization,
     resolvedTimeRange,
     ...(resolvedStep ? { resolvedStep } : {}),
@@ -424,6 +448,9 @@ class CapabilityMismatchException extends Error implements DDashError {
     this.details = details;
   }
 }
+
+/** @internal */
+export class MetricAggregationCapabilityMismatchException extends CapabilityMismatchException {}
 
 function assertVisualizationCapability(
   kind: string,

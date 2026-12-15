@@ -59,3 +59,14 @@ const unbind = await runtime.bindLayoutResize(session);
 ```
 
 See root documentation for full integration details.
+
+## Metric aggregation (`@experimental`)
+
+A `WidgetQuery` selects one metric with `{ metric }` or averages distinct metrics
+with `{ metrics: ["sensor-a", "sensor-b"], aggregation: "avg" }`. Both forms
+accept optional `filters` and use the widget or dashboard `stepSeconds`.
+
+`DatasourceQueryRequest` uses the same selection with the resolved time range
+and step. For aggregate queries, core requires `supportsMetricAggregation: ["avg"]`
+on the datasource. Unsupported aggregation returns `CAPABILITY_MISMATCH` for that
+widget in batch execution.

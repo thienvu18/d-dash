@@ -304,6 +304,18 @@ export function createVictoriaMetricsDatasourceAdapter(
       request: DatasourceQueryRequest,
       context: RuntimeContext,
     ): Promise<DatasourceQueryResult> {
+      if (request.aggregation !== undefined) {
+        return {
+          status: "error",
+          frames: [],
+          error: {
+            code: "CAPABILITY_MISMATCH",
+            message: `VictoriaMetrics datasource '${options.id}' does not support metric aggregation.`,
+            retriable: false,
+          },
+        };
+      }
+
       const filters =
         (request.filters as Record<string, unknown> | undefined) ?? undefined;
       const instant = shouldUseInstantQuery(filters);

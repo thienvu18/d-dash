@@ -76,6 +76,53 @@ describe("buildWidgetExecutionRequest", () => {
 });
 
 describe("executeWidgetQuery", () => {
+  test("substitutes every aggregate metric and forwards the resolved step", async () => {
+    const registry = createAdapterRegistry();
+    const seen = [];
+    registry.registerDatasource({
+      id: "metrics",
+      capabilities: { supportsMetricAggregation: ["avg"], supportsRangeStep: true },
+      async query(request) {
+        seen.push(request);
+        return { status: "success", frames: [] };
+      },
+    });
+    const timeRange = { from: 100, to: 200, source: "dashboard" };
+    const widget = makeWidget({
+      query: {
+        metrics: ["$sensorA::temp", "$sensorB::$attribute"],
+        aggregation: "avg",
+        filters: { site: "$site" },
+      },
+      stepSeconds: 60,
+    });
+    const request = buildWidgetExecutionRequest({
+      dashboardId: "system-overview",
+      widget,
+      dashboardTimeRange: timeRange,
+      dashboardStepSeconds: 30,
+      context: {
+        traceId: "trace-avg",
+        resolvedVariables: {
+          sensorA: "sensor-1",
+          sensorB: ["sensor-2", "sensor-3"],
+          attribute: "temp",
+          site: "lab",
+        },
+      },
+    });
+
+    assert.equal((await executeWidgetQuery(registry, request)).status, "success");
+    assert.deepEqual(seen, [{
+      metrics: ["sensor-1::temp", "sensor-2::temp"],
+      aggregation: "avg",
+      filters: { site: "lab" },
+      timeRange,
+      stepSeconds: 60,
+    }]);
+    assert.deepEqual(widget.query.metrics, ["$sensorA::temp", "$sensorB::$attribute"]);
+  });
+
   test("executes datasource query with mapped request", async () => {
     const registry = createAdapterRegistry();
 

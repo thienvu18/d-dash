@@ -12,6 +12,48 @@ function makeTimeRange() {
 }
 
 describe("createGrpcDatasourceAdapter", () => {
+  test("exposes metric aggregation only when configured and forwards the aggregate envelope", async () => {
+    const envelopes = [];
+    const client = {
+      async query(envelope) {
+        envelopes.push(envelope);
+        return { status: "success", frames: [] };
+      },
+    };
+    const unconfigured = createGrpcDatasourceAdapter({ id: "grpc", client });
+    assert.equal(Object.hasOwn(unconfigured.capabilities, "supportsMetricAggregation"), false);
+
+    const adapter = createGrpcDatasourceAdapter({
+      id: "grpc",
+      client,
+      supportsMetricAggregation: ["avg"],
+    });
+    assert.deepEqual(adapter.capabilities.supportsMetricAggregation, ["avg"]);
+
+    const metrics = ["sensor-1::temp", "sensor-2::temp"];
+    const timeRange = makeTimeRange();
+    const context = makeContext();
+    const filters = { site: "lab" };
+    const result = await adapter.query({
+      metrics,
+      aggregation: "avg",
+      timeRange,
+      stepSeconds: 300,
+      filters,
+    }, context);
+
+    assert.equal(result.status, "success");
+    assert.deepEqual(envelopes, [{
+      metrics,
+      aggregation: "avg",
+      from: timeRange.from,
+      to: timeRange.to,
+      stepSeconds: 300,
+      filters,
+      context,
+    }]);
+  });
+
   test("forwards configured steps and preserves datasource error details", async () => {
     const error = {
       code: "SENSOR_UNAVAILABLE",

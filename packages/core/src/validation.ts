@@ -3,6 +3,7 @@ import type {
   MetricDefinition,
   PersistedDashboard,
   PersistedTimeRange,
+  PersistedWidget,
 } from "./schema";
 
 /** Stable validation issue codes produced by dashboard schema validation. */
@@ -11,6 +12,8 @@ export type ValidationIssueCode =
   | "REQUIRED_FIELD_MISSING"
   | "INVALID_TIME_RANGE"
   | "INVALID_STEP_SECONDS"
+  | "INVALID_QUERY_METRICS"
+  | "INVALID_QUERY_AGGREGATION"
   | "DUPLICATE_LAYOUT_ID"
   | "DUPLICATE_WIDGET_ID"
   | "LAYOUT_REF_NOT_FOUND"
@@ -51,6 +54,108 @@ function checkStepSeconds(value: number | undefined, path: string, issues: Valid
       path,
       message: "stepSeconds must be a positive integer.",
     });
+  }
+}
+
+function validateWidgetQuery(
+  widget: PersistedWidget,
+  pathPrefix: string,
+  knownMetrics: ReadonlyMap<string, MetricDefinition>,
+  allowUnknownMetrics: boolean | undefined,
+  issues: ValidationIssue[],
+): void {
+  const { query } = widget;
+  const queryPath = `${pathPrefix}.query`;
+  const visualization = widget.visualization?.type;
+
+  function checkMetric(metricId: string, path: string, visualizationPath: string): void {
+    const metric = knownMetrics.get(metricId);
+    if (!metric && !allowUnknownMetrics && knownMetrics.size > 0) {
+      issues.push({
+        code: "METRIC_NOT_FOUND",
+        path,
+        message: `metric '${metricId}' is not defined.`,
+      });
+    }
+
+    if (
+      metric &&
+      isNonEmptyString(visualization) &&
+      !metric.supportedVisualizations.includes(visualization)
+    ) {
+      issues.push({
+        code: "METRIC_VISUALIZATION_MISMATCH",
+        path: visualizationPath,
+        message: `visualization '${visualization}' is not supported for metric '${metric.id}'.`,
+      });
+    }
+  }
+
+  const hasMetrics = query != null && Object.hasOwn(query, "metrics");
+  const hasAggregation = query != null && Object.hasOwn(query, "aggregation");
+  if (!hasMetrics && !hasAggregation) {
+    const path = `${queryPath}.metric`;
+    if (!isNonEmptyString(query?.metric)) {
+      issues.push({
+        code: "REQUIRED_FIELD_MISSING",
+        path,
+        message: "widget query.metric is required.",
+      });
+    } else {
+      checkMetric(query.metric, path, `${pathPrefix}.visualization.type`);
+    }
+    return;
+  }
+
+  if (Object.hasOwn(query, "metric")) {
+    issues.push({
+      code: hasMetrics ? "INVALID_QUERY_METRICS" : "INVALID_QUERY_AGGREGATION",
+      path: `${queryPath}.${hasMetrics ? "metrics" : "aggregation"}`,
+      message: "widget query.metric cannot be combined with metrics or aggregation.",
+    });
+    return;
+  }
+
+  if (query.aggregation !== "avg") {
+    issues.push({
+      code: "INVALID_QUERY_AGGREGATION",
+      path: `${queryPath}.aggregation`,
+      message: 'widget query.aggregation must be "avg".',
+    });
+  }
+
+  const { metrics } = query;
+  if (!Array.isArray(metrics) || metrics.length < 2) {
+    issues.push({
+      code: "INVALID_QUERY_METRICS",
+      path: `${queryPath}.metrics`,
+      message: "widget query.metrics must be an array with at least two metric IDs.",
+    });
+    return;
+  }
+
+  const seen = new Set<string>();
+  for (let i = 0; i < metrics.length; i += 1) {
+    const metric = metrics[i];
+    const path = `${queryPath}.metrics[${i}]`;
+    if (!isNonEmptyString(metric)) {
+      issues.push({
+        code: "INVALID_QUERY_METRICS",
+        path,
+        message: "Metric ID must be a non-empty string.",
+      });
+      continue;
+    }
+
+    if (seen.has(metric)) {
+      issues.push({
+        code: "INVALID_QUERY_METRICS",
+        path,
+        message: `Duplicate metric ID '${metric}'.`,
+      });
+    }
+    seen.add(metric);
+    checkMetric(metric, path, path);
   }
 }
 
@@ -194,34 +299,7 @@ export function validatePersistedDashboard(
     }
 
     checkStepSeconds(widget.stepSeconds, `${pathPrefix}.stepSeconds`, issues);
-    if (!isNonEmptyString(widget.query?.metric)) {
-      issues.push({
-        code: "REQUIRED_FIELD_MISSING",
-        path: `${pathPrefix}.query.metric`,
-        message: "widget query.metric is required.",
-      });
-    } else {
-      const metric = knownMetricMap.get(widget.query.metric);
-      if (!metric && !options.allowUnknownMetrics && knownMetricMap.size > 0) {
-        issues.push({
-          code: "METRIC_NOT_FOUND",
-          path: `${pathPrefix}.query.metric`,
-          message: `metric '${widget.query.metric}' is not defined.`,
-        });
-      }
-
-      if (
-        metric &&
-        isNonEmptyString(widget.visualization?.type) &&
-        !metric.supportedVisualizations.includes(widget.visualization.type)
-      ) {
-        issues.push({
-          code: "METRIC_VISUALIZATION_MISMATCH",
-          path: `${pathPrefix}.visualization.type`,
-          message: `visualization '${widget.visualization.type}' is not supported for metric '${metric.id}'.`,
-        });
-      }
-    }
+    validateWidgetQuery(widget, pathPrefix, knownMetricMap, options.allowUnknownMetrics, issues);
 
     if (widget.timeRange) {
       validateTimeRange(widget.timeRange, `${pathPrefix}.timeRange`, issues);

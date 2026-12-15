@@ -29,6 +29,9 @@ Range step precedence:
 
 The adapter declares `supportsRangeStep: true`.
 
+The VictoriaMetrics adapter accepts single-metric requests. Aggregate requests
+return `CAPABILITY_MISMATCH` before any HTTP call.
+
 Responses are normalized to d-dash frames (`time` + numeric value fields), preserving metric labels as field labels.
 
 ## Metric discovery

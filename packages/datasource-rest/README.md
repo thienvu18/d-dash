@@ -18,6 +18,9 @@ registry.registerDatasource(
 
 The adapter POSTs to `${baseUrl}/query` with a query envelope containing metric, time range, filters, and trace context.
 
+The REST adapter accepts single-metric requests. Aggregate requests return
+`CAPABILITY_MISMATCH` before any HTTP call.
+
 Response envelopes are normalized to d-dash `DataFrame[]` and structured query error results.
 
 ## Metric discovery

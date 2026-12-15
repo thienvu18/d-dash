@@ -705,6 +705,47 @@ describe("createDashboardRuntime", () => {
     assert.equal(results[1].result.status, "success");
   });
 
+  test("executeAllWidgets isolates an unsupported aggregation and continues", async () => {
+    const registry = createAdapterRegistry();
+    const queries = [];
+    registry.registerDatasource({
+      id: "metrics",
+      async query(request) {
+        queries.push(request);
+        return { status: "success", frames: [] };
+      },
+    });
+    const rendered = [];
+    registry.registerVisualization({
+      type: "timeseries",
+      render(_request, target) {
+        rendered.push(target);
+      },
+    });
+
+    const runtime = createDashboardRuntime({ registry });
+    const dashboard = makeTwoWidgetDashboard();
+    dashboard.widgets[0].query = { metrics: ["cpu.a", "cpu.b"], aggregation: "avg" };
+    const session = runtime.createSession(dashboard);
+    const targets = { w1: {}, w2: {} };
+    runtime.registerWidgetTargets(targets);
+
+    const results = await runtime.executeAllWidgets({
+      session,
+      context: { traceId: "trace-avg-unsupported" },
+    });
+
+    assert.equal(results[0].widgetId, "w1");
+    assert.equal(results[0].result.status, "error");
+    assert.equal(results[0].result.error.code, "CAPABILITY_MISMATCH");
+    assert.equal(results[1].widgetId, "w2");
+    assert.equal(results[1].result.status, "success");
+    assert.equal(queries.length, 1);
+    assert.equal(queries[0].metric, "mem.usage");
+    assert.equal(rendered.length, 1);
+    assert.equal(rendered[0], targets.w2);
+  });
+
   test("executeAllWidgets throws when a widget target is missing", async () => {
     const registry = createAdapterRegistry();
     registry.registerDatasource({

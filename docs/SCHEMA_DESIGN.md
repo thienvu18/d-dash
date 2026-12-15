@@ -94,6 +94,11 @@ Example shape:
 }
 ```
 
+`WidgetQuery` uses either `{ metric: string }` or the experimental aggregate
+form `{ metrics: string[], aggregation: "avg" }`. Use at least two distinct,
+non-empty metric IDs in `metrics`. Both forms accept optional `filters`.
+Set `stepSeconds` on the widget or dashboard.
+
 ## 2.3 Persisted Widget `visualization.type` Values
 
 The `visualization.type` field is a string discriminator.  Recognized named values:
@@ -114,8 +119,8 @@ Any other string is treated as an unknown kind and forwarded to registered adapt
 ## 2.4 Template Variables (`@experimental`)
 
 Optional top-level `variables` array.  Defines variables that are substituted
-into widget query filter string values using the `$variableName` syntax at
-execution time.
+into widget query metric IDs and filter string values using the `$variableName`
+syntax at execution time.
 
 Supported variable types:
 
@@ -212,7 +217,7 @@ Runtime shape:
 1. dashboardId
 2. widgetId
 3. datasourceId
-4. query (with filter values substituted when `resolvedVariables` is present)
+4. query (with metric IDs and filter values substituted when `resolvedVariables` is present)
 5. resolvedTimeRange
 6. resolvedStep (`@experimental`, optional): `{ seconds, source }`, where source is `widget` or `dashboard`
 7. context (traceId, abort signal, optional feature flags, optional `resolvedVariables`)

@@ -108,6 +108,9 @@ Examples:
   `supportsAdHocFilters` rule: when `false`, a widget that sets its own step fails with
   `CAPABILITY_MISMATCH`, and a step inherited from the dashboard is not sent. When undeclared the
   step is sent and the adapter may ignore it. Hosts offer step controls only when it is `true`.
+- `supportsMetricAggregation` (`@experimental`) lists the supported kinds for
+  multi-metric queries. Core rejects an unlisted kind with a widget-level
+  `CAPABILITY_MISMATCH` before calling the datasource.
 
 2. Visualization capabilities
 

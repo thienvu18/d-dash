@@ -42,6 +42,12 @@ Recommended behavior:
 3. Normalize all successful data into DataFrame arrays.
 4. Return partial status when only part of query succeeds.
 
+`DatasourceQueryRequest` carries either `metric` or `metrics` and `aggregation`,
+with the same time range, step, and filter fields in either form. Narrow using
+`request.aggregation === undefined` before reading `request.metric`. Set
+`supportsMetricAggregation: ["avg"]` (`@experimental`) when the adapter can
+execute an average over the supplied metric IDs.
+
 ### 3.1 REST Adapter Notes
 
 1. Map request envelope to HTTP request payload.

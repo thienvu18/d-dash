@@ -4,7 +4,11 @@ import type {
   MetricSearchResult,
 } from "./adapters";
 import type { DDashError } from "./errors";
-import { executeWidget as executeWidgetOperation, substituteVariableInString } from "./execution.js";
+import {
+  executeWidget as executeWidgetOperation,
+  MetricAggregationCapabilityMismatchException,
+  substituteVariableInString,
+} from "./execution.js";
 import type { JsonObject } from "./json";
 import type { AdapterRegistry } from "./registry";
 import {
@@ -621,12 +625,30 @@ export function createDashboardRuntime(
           );
         }
 
-        const result = await this.executeWidget({
-          session: input.session,
-          widgetId: widget.id,
-          target,
-          context: input.context,
-        });
+        let result: DatasourceQueryResult;
+        try {
+          result = await this.executeWidget({
+            session: input.session,
+            widgetId: widget.id,
+            target,
+            context: input.context,
+          });
+        } catch (error) {
+          if (!(error instanceof MetricAggregationCapabilityMismatchException)) {
+            throw error;
+          }
+
+          result = {
+            status: "error",
+            frames: [],
+            error: {
+              code: error.code,
+              message: error.message,
+              details: error.details,
+              retriable: error.retriable,
+            },
+          };
+        }
 
         results.push({
           widgetId: widget.id,

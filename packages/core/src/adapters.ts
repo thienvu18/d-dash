@@ -1,6 +1,11 @@
 import type { DDashError } from "./errors";
 import type { JsonObject } from "./json";
-import type { MetricDefinition, VisualizationKind } from "./schema";
+import type {
+  MetricAggregation,
+  MetricDefinition,
+  VisualizationKind,
+  WidgetQuery,
+} from "./schema";
 import type { ResolvedTimeRange, RuntimeContext } from "./runtime";
 
 /** Scalar value types supported in DataField arrays. */
@@ -23,8 +28,7 @@ export type DataFrame = {
 };
 
 /** Request envelope passed to datasource adapters for widget queries. */
-export type DatasourceQueryRequest = {
-  metric: string;
+export type DatasourceQueryRequest = WidgetQuery & {
   timeRange: ResolvedTimeRange;
   /**
    * Resolved query step in seconds: the widget step, else the dashboard step.
@@ -33,7 +37,6 @@ export type DatasourceQueryRequest = {
    * @experimental
    */
   stepSeconds?: number;
-  filters?: JsonObject;
 };
 
 /** Successful datasource query result envelope. */
@@ -85,6 +88,12 @@ export type DatasourceCapabilities = {
    * @experimental
    */
   supportsRangeStep?: boolean;
+  /**
+   * Aggregations the adapter can execute for a multi-metric request.
+   * An omitted or empty list declares no aggregation support.
+   * @experimental
+   */
+  supportsMetricAggregation?: readonly MetricAggregation[];
   supportsStreaming?: boolean;
   supportsAdHocFilters?: boolean;
   supportsMetadataDiscovery?: boolean;
