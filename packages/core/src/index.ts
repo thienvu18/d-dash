@@ -1,6 +1,6 @@
-export type { JsonArray, JsonObject, JsonPrimitive, JsonValue } from "./json";
+export type { JsonArray, JsonObject, JsonPrimitive, JsonValue } from "./json.js";
 
-export type { DDashError, DDashErrorCode } from "./errors";
+export type { DDashError, DDashErrorCode } from "./errors.js";
 
 export type {
   DashboardMeta,
@@ -18,12 +18,12 @@ export type {
   WidgetDisplay,
   WidgetQuery,
   WidgetVisualization,
-} from "./schema";
+} from "./schema.js";
 
 export type {
   MigrationResult,
   VersionedPersistedDashboard,
-} from "./migrations";
+} from "./migrations.js";
 
 export {
   LATEST_SCHEMA_VERSION,
@@ -39,7 +39,7 @@ export type {
   RuntimeWidget,
   TimeRangeResolveError,
   TimeResolveOptions,
-} from "./runtime";
+} from "./runtime.js";
 
 export {
   resolveDashboardTimeRange,
@@ -50,7 +50,7 @@ export type {
   BuildWidgetExecutionRequestInput,
   ExecuteWidgetInput,
   ExecuteWidgetRenderInput,
-} from "./execution";
+} from "./execution.js";
 
 export {
   buildWidgetExecutionRequest,
@@ -79,14 +79,14 @@ export type {
   VisualizationAdapter,
   VisualizationCapabilities,
   VisualizationRenderRequest,
-} from "./adapters";
+} from "./adapters.js";
 
 export type {
   AdapterRegistry,
   RegistryDuplicatePolicy,
   RegistryError,
   RegistryOptions,
-} from "./registry";
+} from "./registry.js";
 
 export { createAdapterRegistry } from "./registry.js";
 
@@ -95,7 +95,7 @@ export type {
   ValidationIssue,
   ValidationIssueCode,
   ValidationResult,
-} from "./validation";
+} from "./validation.js";
 export {
   toSchemaValidationError,
   validatePersistedDashboard,
@@ -104,6 +104,7 @@ export {
 export type {
   ApplyDashboardLayoutInput,
   BoundDashboardSession,
+  CollectWidgetFramesInput,
   DashboardPreflightResult,
   DashboardRuntimeError,
   DashboardRuntime,
@@ -117,6 +118,6 @@ export type {
   RuntimeEvent,
   RuntimeEventHandler,
   SerializedSnapshot,
-} from "./dashboard-runtime";
+} from "./dashboard-runtime.js";
 
 export { createDashboardRuntime } from "./dashboard-runtime.js";

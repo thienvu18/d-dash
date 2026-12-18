@@ -194,8 +194,13 @@ async function main() {
 
   console.log("dashboard", dashboard.dashboardId);
   console.log("widget", session.widgets[0].id);
-  console.log("result status", queryResult.status);
-  console.log("frames", queryResult.frames.length);
+  if (queryResult.status === "rejected") throw queryResult.error;
+  if (queryResult.status === "cancelled") {
+    console.log("widget cancelled");
+    return;
+  }
+  console.log("result status", queryResult.result.status);
+  console.log("frames", queryResult.result.frames.length);
 }
 
 main().catch((error) => {

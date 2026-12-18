@@ -1,7 +1,7 @@
-import type { DDashError } from "./errors";
-import type { JsonObject } from "./json";
-import type { MetricDefinition, VisualizationKind } from "./schema";
-import type { ResolvedTimeRange, RuntimeContext } from "./runtime";
+import type { DDashError } from "./errors.js";
+import type { JsonObject } from "./json.js";
+import type { MetricDefinition, VisualizationKind } from "./schema.js";
+import type { ResolvedTimeRange, RuntimeContext } from "./runtime.js";
 
 /** Scalar value types supported in DataField arrays. */
 export type ScalarValue = string | number | boolean | null;
@@ -150,11 +150,16 @@ export interface VisualizationAdapter<TTarget = unknown> {
   readonly capabilities?: VisualizationCapabilities;
   /** Optional setup phase invoked before first render. */
   init?(target: TTarget): Promise<void> | void;
-  /** Required render method for widget output. */
+  /**
+   * Synchronous adapters can draw directly. Async adapters should prepare
+   * off-target and return a synchronous commit. The host calls it only if
+   * the run is still active. Adapters that write directly after an await
+   * must check request.context.signal immediately before every write.
+   */
   render(
     request: VisualizationRenderRequest,
     target: TTarget,
-  ): Promise<void> | void;
+  ): Promise<void | (() => void)> | void;
   /** Optional resize hook invoked by host/grid lifecycle. */
   resize?(target: TTarget): Promise<void> | void;
   /** Optional cleanup hook invoked during teardown. */

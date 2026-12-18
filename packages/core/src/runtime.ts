@@ -1,10 +1,10 @@
-import type { JsonObject } from "./json";
+import type { JsonObject } from "./json.js";
 import type {
   PersistedWidget,
   WidgetQuery,
   WidgetVisualization,
   WidgetDisplay,
-} from "./schema";
+} from "./schema.js";
 
 /** Fully resolved absolute time range used for execution. */
 export type ResolvedTimeRange = {
@@ -32,6 +32,7 @@ export type ResolvedVariables = Record<string, string | string[]>;
 
 /** Runtime context forwarded through query and render paths. */
 export type RuntimeContext = {
+  signal?: AbortSignal;
   traceId: string;
   featureFlags?: Record<string, boolean>;
   cancellation?: {

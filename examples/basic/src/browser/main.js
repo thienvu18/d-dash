@@ -252,7 +252,7 @@ async function main() {
 
   // Register render targets for all widgets so the runtime can resolve them
   // during executeAllWidgets and bindLayoutResize without host re-passing.
-  runtime.registerWidgetTargets(widgetTargets);
+  const unregisterTargets = runtime.registerWidgetTargets(widgetTargets);
 
   const gridTarget = {
     el: gridEl,
@@ -278,6 +278,7 @@ async function main() {
 
   const cleanup = () => {
     unbindLayoutResize();
+    unregisterTargets();
     disconnectResizeObservers();
     logEvent("teardown: unbound layout resize and disconnected ResizeObservers");
   };
@@ -297,8 +298,13 @@ async function main() {
 
   // Give the layout a tick, then trigger a resize so ECharts re-reads
   // container dimensions after layout settles.
-  logState(`Rendered ${results.length} widgets.`);
-  for (const { widgetId, result } of results) {
+  logState(`Processed ${results.length} widgets.`);
+  for (const execution of results) {
+    if (execution.status !== "fulfilled") {
+      logEvent(`executeWidget: ${execution.widgetId} => ${execution.status}`);
+      continue;
+    }
+    const { widgetId, result } = execution;
     logEvent(
       `executeWidget: ${widgetId} => ${result.status} (${result.frames.length} frame(s)) warnings=${result.warnings?.length ?? 0}`,
     );

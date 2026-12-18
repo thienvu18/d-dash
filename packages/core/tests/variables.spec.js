@@ -623,6 +623,7 @@ describe("BoundDashboardSession.updateVariables", () => {
     );
 
     assert.equal(results.length, 1);
+    assert.equal(results[0].status, "fulfilled");
     assert.equal(results[0].result.status, "success");
     // The filter should have been substituted with web-2.
     assert.equal(executedFilters[0].host, "web-2");

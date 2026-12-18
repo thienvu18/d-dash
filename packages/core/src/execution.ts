@@ -3,10 +3,10 @@ import type {
   DatasourceQueryRequest,
   DatasourceQueryResult,
   VisualizationRenderRequest,
-} from "./adapters";
-import type { DDashError } from "./errors";
-import type { JsonObject } from "./json";
-import type { AdapterRegistry } from "./registry";
+} from "./adapters.js";
+import type { DDashError } from "./errors.js";
+import type { JsonObject } from "./json.js";
+import type { AdapterRegistry } from "./registry.js";
 import {
   resolveWidgetTimeRange,
   type ResolvedStep,
@@ -14,7 +14,7 @@ import {
   type ResolvedWidgetExecutionRequest,
   type RuntimeContext,
 } from "./runtime.js";
-import type { PersistedWidget } from "./schema";
+import type { PersistedWidget } from "./schema.js";
 
 /** Inputs required to build a resolved widget execution request. */
 export type BuildWidgetExecutionRequestInput = {
@@ -118,7 +118,11 @@ export async function executeWidgetRender<TTarget = unknown>(
     context: input.request.context,
   };
 
-  await adapter.render(renderRequest, input.target);
+  const { signal } = renderRequest.context;
+  signal?.throwIfAborted();
+  const commit = await adapter.render(renderRequest, input.target);
+  signal?.throwIfAborted();
+  if (typeof commit === "function") commit();
 }
 
 /** Executes full widget flow: build request, query datasource, and render when data exists. */
@@ -218,14 +222,14 @@ export function substituteVariableInString(
 }
 
 export function substituteVariablesInJsonObject(
-  obj: import("./json").JsonObject | undefined,
+  obj: import("./json.js").JsonObject | undefined,
   variables: import("./runtime.js").ResolvedVariables,
-): import("./json").JsonObject | undefined {
+): import("./json.js").JsonObject | undefined {
   if (!obj) {
     return obj;
   }
 
-  const result: import("./json").JsonObject = {};
+  const result: import("./json.js").JsonObject = {};
   for (const [key, value] of Object.entries(obj)) {
     if (typeof value === "string") {
       result[key] = value.replace(/\$([a-zA-Z_][a-zA-Z0-9_]*)/g, (_, varName: string) => {
@@ -237,7 +241,7 @@ export function substituteVariablesInJsonObject(
       });
     } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
       // Recursively substitute inner objects
-      result[key] = substituteVariablesInJsonObject(value as import("./json").JsonObject, variables) as import("./json").JsonValue;
+      result[key] = substituteVariablesInJsonObject(value as import("./json.js").JsonObject, variables) as import("./json.js").JsonValue;
     } else {
       result[key] = value;
     }

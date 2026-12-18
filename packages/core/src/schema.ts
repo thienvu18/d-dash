@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "./json";
+import type { JsonObject, JsonValue } from "./json.js";
 
 /** Current persisted dashboard schema version. */
 export type SchemaVersion = 1;

@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
 
+import { createAdapterRegistry, createDashboardRuntime } from "@d-dash/core";
 import { createGrpcDatasourceAdapter } from "../dist/index.js";
 
 function makeContext() {
@@ -12,6 +13,69 @@ function makeTimeRange() {
 }
 
 describe("createGrpcDatasourceAdapter", () => {
+  test("passes the signal to the client without serializing it in the envelope", async () => {
+    const controller = new AbortController();
+    let received;
+    const adapter = createGrpcDatasourceAdapter({
+      id: "grpc",
+      client: {
+        async query(envelope, context) {
+          received = { envelope, context };
+          return { status: "success", frames: [] };
+        },
+      },
+    });
+
+    await adapter.query(
+      { metric: "cpu", timeRange: makeTimeRange() },
+      { ...makeContext(), signal: controller.signal },
+    );
+    assert.equal(received.context.signal, controller.signal);
+    assert.deepEqual(received.envelope.context, makeContext());
+  });
+
+  test("T-C28: only caller cancellation turns a gRPC failure into a cancelled widget", async () => {
+    const registry = createAdapterRegistry();
+    const controller = new AbortController();
+    const signals = [];
+    registry.registerDatasource(createGrpcDatasourceAdapter({
+      id: "grpc",
+      client: {
+        async query(_envelope, context) {
+          signals.push(context.signal);
+          if (signals.length === 1) controller.abort();
+          throw Object.assign(new Error("RPC cancelled"), { code: "CANCELLED" });
+        },
+      },
+    }));
+    registry.registerVisualization({ type: "timeseries", async render() {} });
+    const runtime = createDashboardRuntime({ registry });
+    const session = runtime.createSession({
+      schemaVersion: 1,
+      dashboardId: "grpc-test",
+      meta: { title: "gRPC" },
+      timeRange: { type: "relative", value: "now-1h" },
+      layout: [{ id: "l1", x: 0, y: 0, w: 6, h: 4 }],
+      widgets: [{
+        id: "w1",
+        layoutId: "l1",
+        datasource: "grpc",
+        query: { metric: "cpu" },
+        visualization: { type: "timeseries" },
+      }],
+    });
+    const input = { session, widgetId: "w1", target: {}, context: makeContext() };
+    const aborted = await runtime.executeWidget({ ...input, signal: controller.signal });
+    assert.equal(aborted.status, "cancelled");
+    assert.equal(signals[0].aborted, true);
+
+    const independent = await runtime.executeWidget({ ...input, signal: new AbortController().signal });
+    assert.equal(independent.status, "fulfilled");
+    assert.equal(independent.result.status, "error");
+    assert.equal(independent.result.error.code, "DATASOURCE_QUERY_FAILED");
+    assert.deepEqual(independent.result.error.details, { grpcCode: "CANCELLED" });
+  });
+
   test("forwards configured steps and preserves datasource error details", async () => {
     const error = {
       code: "SENSOR_UNAVAILABLE",

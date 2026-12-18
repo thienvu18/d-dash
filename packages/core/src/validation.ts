@@ -1,9 +1,9 @@
-import type { DDashError } from "./errors";
+import type { DDashError } from "./errors.js";
 import type {
   MetricDefinition,
   PersistedDashboard,
   PersistedTimeRange,
-} from "./schema";
+} from "./schema.js";
 
 /** Stable validation issue codes produced by dashboard schema validation. */
 export type ValidationIssueCode =
