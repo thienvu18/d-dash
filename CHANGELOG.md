@@ -16,6 +16,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **BREAKING (`@d-dash/core` 0.5.0)**: Dashboard runtime and bound-session methods
+  return per-widget outcomes. Runtime events require `runId` and completed events
+  include the datasource result. Widget execution now shares a concurrency limit
+  and a per-widget timeout. See the [0.5.0 migration guide](docs/MIGRATION.md).
 - **BREAKING**: Removed `stat`, `text`, and `html` kinds from `@d-dash/adapter-echarts`.
 - **BREAKING**: `html` and `text` widget support moved to dedicated `@d-dash/adapter-html` package.
 - **BREAKING**: Removed `sanitizeHtml` option from ECharts adapter (now handled by HTML adapter).

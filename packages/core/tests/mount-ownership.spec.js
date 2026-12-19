@@ -158,3 +158,20 @@ test("RT63 an unknown replacement grid leaves the current target and resize list
   assert.deepEqual(app.resizes, ["A"]);
   current.unmount();
 });
+
+test("the caller can unregister its target after an explicit retry and unmount", async () => {
+  const { runtime, session, mount, renders, removed } = setup();
+  const scope = {};
+  const target = {};
+  const unregister = runtime.registerWidgetTargets({ w: target }, { scope });
+  const current = await mount("A", scope, false);
+  const retry = { session, scope, widgetId: "w", context: { traceId: "retry" } };
+  assert.equal((await runtime.executeWidget({ ...retry, target })).status, "fulfilled");
+
+  current.unmount();
+  assert.deepEqual(removed, ["A"]);
+  assert.equal((await runtime.executeWidget(retry)).status, "fulfilled");
+  unregister();
+  assert.equal((await runtime.executeWidget(retry)).error.code, "RUNTIME_TARGET_MISSING");
+  assert.deepEqual(renders, [["A", target], ["retry", target], ["retry", target]]);
+});

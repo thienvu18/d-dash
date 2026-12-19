@@ -10,3 +10,6 @@
 ---
 
 Support @d-dash/core 0.5.x while retaining the existing 0.4.x range.
+
+REST and VictoriaMetrics queries forward runtime cancellation to their HTTP
+transport while retaining the existing adapter timeout.

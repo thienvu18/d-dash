@@ -14,3 +14,11 @@ a per-widget `widgetTimeoutMs` (default 60 s, `RUNTIME_WIDGET_TIMEOUT`),
 `signal`, with the new `widget.execute.cancelled` event. `collectWidgetFrames`
 queries without rendering into live targets. Targets and grids are isolated per
 caller `scope`, and `registerWidgetTargets` returns a cleanup function.
+
+Runtime events carry a required `runId`. Update event producers and test
+fixtures to supply it. The `widget.execute.completed` event also includes the
+datasource `result` alongside its existing `status`.
+
+Release target registrations with the function returned by `registerWidgetTargets`.
+`mountDashboard` releases its grid entry and resize subscription. See the
+[0.5.0 migration guide](https://github.com/thienvu18/d-dash/blob/main/docs/MIGRATION.md).

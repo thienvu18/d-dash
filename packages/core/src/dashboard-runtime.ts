@@ -55,7 +55,9 @@ export type RuntimeEventHandler = (event: RuntimeEvent) => void;
 export type DashboardRuntimeOptions = {
   registry: AdapterRegistry;
   now?: () => number;
+  /** Maximum active widget jobs per runtime, including single runs and frame collection. Defaults to 3. */
   maxConcurrentWidgets?: number;
+  /** Milliseconds allowed from the time a widget starts. Time spent queued is excluded. Defaults to 60,000. */
   widgetTimeoutMs?: number;
   /** Optional observer called for each widget execution lifecycle event. */
   onEvent?: RuntimeEventHandler;
@@ -74,13 +76,19 @@ export type DashboardSession = {
   resolvedVariables?: ResolvedVariables;
 };
 
-type Scoped = { scope?: object };
+type Scoped = {
+  /** Isolates target and grid registrations. Omit to use the runtime's default scope. */
+  scope?: object;
+};
 
 type RunOptions = Scoped & {
+  /** Caller-owned cancellation for this run. */
   signal?: AbortSignal;
+  /** Correlates this run's widget events. The runtime assigns an ID when omitted. */
   runId?: string;
 };
 
+/** Inputs for executing a single widget in a session. */
 export type ExecuteSessionWidgetInput<TTarget = unknown> = RunOptions & {
   session: DashboardSession;
   widgetId: string;
@@ -88,15 +96,23 @@ export type ExecuteSessionWidgetInput<TTarget = unknown> = RunOptions & {
   context: RuntimeContext;
 };
 
+/** Inputs for executing all widgets in a session. */
 export type ExecuteAllWidgetsInput = RunOptions & {
   session: DashboardSession;
   context: RuntimeContext;
+  /** Widget IDs in preferred start order among ready jobs in this batch. */
   priority?: string[];
+  /** Prerequisite widget IDs in this batch. A prerequisite need only settle. */
   dependencies?: Record<string, string[]>;
 };
 
+/**
+ * Query-only execution inputs.
+ * @experimental
+ */
 export type CollectWidgetFramesInput = Omit<ExecuteAllWidgetsInput, "scope" | "runId">;
 
+/** Outcome of a scheduled widget. A fulfilled execution carries the datasource result, including datasource errors. */
 export type ExecuteWidgetResult =
   | { widgetId: string; status: "fulfilled"; result: DatasourceQueryResult }
   | { widgetId: string; status: "rejected"; error: unknown }
@@ -149,6 +165,10 @@ export type BoundDashboardSession = {
   executeAllWidgets(
     input: Omit<ExecuteAllWidgetsInput, "session">,
   ): Promise<ExecuteWidgetResult[]>;
+  /**
+   * Collects frames from this session through the shared scheduler without rendering.
+   * @experimental
+   */
   collectWidgetFrames(input: Omit<CollectWidgetFramesInput, "session">): Promise<ExecuteWidgetResult[]>;
   registerWidgetTargets<TTarget = unknown>(targets: Record<string, TTarget>, options?: Scoped): () => void;
   mount<TGridTarget = unknown>(
@@ -252,6 +272,10 @@ export type DashboardRuntime = {
   executeAllWidgets(
     input: ExecuteAllWidgetsInput
   ): Promise<ExecuteWidgetResult[]>;
+  /**
+   * Collects frames through the shared scheduler without resolving a render target.
+   * @experimental
+   */
   collectWidgetFrames(input: CollectWidgetFramesInput): Promise<ExecuteWidgetResult[]>;
   discoverMetrics(datasourceId?: string): Promise<MetricDefinition[]>;
   /**
@@ -308,7 +332,7 @@ export function createDashboardRuntime(
   const schedule = createWidgetScheduler(options.maxConcurrentWidgets ?? 3, options.widgetTimeoutMs ?? 60000);
   const defaultScope = {};
   const scopes = new WeakMap<object, {
-    targets: Map<string, { target: unknown; owner?: symbol }>;
+    targets: Map<string, { target: unknown }>;
     grids: Map<string, { gridId: string; target: unknown; mounting?: AbortController }>;
   }>();
   function scoped(scope = defaultScope) {
@@ -639,18 +663,12 @@ export function createDashboardRuntime(
       input: MountDashboardInput<TGridTarget>,
     ): Promise<MountDashboardResult> {
       const { scope, session, signal } = input;
-      // A skipped mount must not take ownership of the current grid or targets.
+      // A skipped mount must not replace the current grid registration.
       if (signal?.aborted) {
         return { widgetResults: await this.executeAllWidgets(input), unmount() {} };
       }
       options.registry.requireGrid(input.gridId);
       const state = scoped(scope);
-      const targets = session.widgets.map(({ id }) => [id, state.targets.get(id)] as const);
-      // A replacement mount can reuse the existing target registration.
-      const owner = Symbol();
-      for (const [, entry] of targets) {
-        if (entry) entry.owner = owner;
-      }
       const id = session.dashboard.dashboardId;
       const layout = this.applyDashboardLayout({
         session, scope, gridId: input.gridId, target: input.gridTarget,
@@ -658,8 +676,7 @@ export function createDashboardRuntime(
       const grid = state.grids.get(id);
       const controller = new AbortController();
       const cancel = () => controller.abort();
-      const ownsLayout = () => state.grids.get(id) === grid &&
-        targets.every(([key, entry]) => state.targets.get(key) === entry && (!entry || entry.owner === owner));
+      const ownsLayout = () => state.grids.get(id) === grid;
       let unsubscribe: (() => void) | undefined;
       function unmount() {
         const cleanup = unsubscribe;
@@ -669,9 +686,6 @@ export function createDashboardRuntime(
         } catch (error) {
           console.error("[d-dash] grid unsubscribe failed", error);
         } finally {
-          for (const [key, entry] of targets) {
-            if (entry?.owner === owner && state.targets.get(key) === entry) state.targets.delete(key);
-          }
           if (state.grids.get(id) === grid) state.grids.delete(id);
         }
       }
@@ -728,7 +742,10 @@ export function createDashboardRuntime(
       }
       // Register before queueing so a delayed job cannot overwrite a newer target.
       if (input.target !== undefined && !input.signal?.aborted) {
-        scoped(input.scope).targets.set(widget.id, { target: input.target });
+        const targets = scoped(input.scope).targets;
+        if (targets.get(widget.id)?.target !== input.target) {
+          targets.set(widget.id, { target: input.target });
+        }
       }
       const [result] = await run(
         { ...input, session: { ...input.session, widgets: [widget] } },

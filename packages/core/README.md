@@ -16,6 +16,8 @@ Headless runtime contracts and orchestration for d-dash.
 npm install @d-dash/core
 ```
 
+Upgrading from 0.4.x? See the [0.5.0 migration guide](https://github.com/thienvu18/d-dash/blob/main/docs/MIGRATION.md).
+
 ## Usage
 
 ```ts
@@ -29,7 +31,7 @@ const session = runtime.createSession(dashboard);
 // Keep independent views isolated, including views of the same dashboard.
 const scope = {};
 const controller = new AbortController();
-runtime.registerWidgetTargets({ w1: targetForW1, w2: targetForW2 }, { scope });
+const unregister = runtime.registerWidgetTargets({ w1: targetForW1, w2: targetForW2 }, { scope });
 
 // Apply layout, execute all widgets, and bind resize in one call.
 const { widgetResults, unmount } = await runtime.mountDashboard({
@@ -41,7 +43,9 @@ const { widgetResults, unmount } = await runtime.mountDashboard({
   context: { traceId: "my-trace" },
 });
 
-// call unmount() on teardown
+// On teardown
+unmount();
+unregister();
 ```
 
 For fine-grained control, use the same scope for every step. Each call to
@@ -72,7 +76,8 @@ Use the same scope for registration, layout, execution and resize within a
 view. Omitting it uses the shared default scope. Replacing a grid for the
 same dashboard ID in that scope invalidates the previous resize listener and
 cancels unfinished initial widget queries. Call `unmount()` on completed
-mounts to release adapter subscriptions. To stop an in-progress mount, call
+mounts to release the grid entry and resize subscription, and call the cleanup
+returned by `registerWidgetTargets` to release the targets. To stop an in-progress mount, call
 `controller.abort()` from the view's teardown. A pending adapter setup may
 still need to settle before cleanup finishes.
 
@@ -83,10 +88,9 @@ immediately. A subsequent `mountDashboard` with an already aborted signal
 returns cancelled outcomes. An unknown grid ID rejects the mount. Neither
 case reverses earlier target registrations.
 
-Once layout starts, an error in the adapter's `applyLayout` or
-`subscribeLayoutChanges` can leave the previous view without usable targets
-or resize handling. Core cannot roll back adapter writes. To recover, register
-the targets again and remount the view.
+Await pending layout writes before reusing a physical target with an
+asynchronous grid adapter. Use separate targets when preparing a replacement
+concurrently. Core delegates layout writes to the adapter.
 
 To keep the current view usable until its replacement is ready, prepare a
 separate grid and widget elements and use a fresh scope for the replacement.
@@ -110,7 +114,15 @@ async function prepareView() {
     const ready = view.widgetResults.every(
       w => w.status === "fulfilled" && w.result.status !== "error",
     );
-    if (ready && !nextController.signal.aborted) return view;
+    if (ready && !nextController.signal.aborted) {
+      return {
+        ...view,
+        unmount() {
+          view.unmount();
+          releaseTargets();
+        },
+      };
+    }
     view.unmount();
     releaseTargets();
   } catch (error) {

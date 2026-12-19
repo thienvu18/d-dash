@@ -50,7 +50,7 @@ const dashboard = await loadDashboardJson();
 const session = runtime.createSession(dashboard);
 
 // Register render targets for all widgets upfront.
-runtime.registerWidgetTargets({ w1: el1, w2: el2 });
+const unregister = runtime.registerWidgetTargets({ w1: el1, w2: el2 });
 
 // Apply layout, execute all widgets, bind resize in one call.
 const { unmount } = await runtime.mountDashboard({
@@ -59,6 +59,10 @@ const { unmount } = await runtime.mountDashboard({
   gridTarget,
   context: { traceId: "my-trace" },
 });
+
+// During teardown:
+unmount();
+unregister();
 ```
 
 ## 4. Dashboard Loading and Validation
@@ -226,8 +230,10 @@ offline viewing.
 ```ts
 // After executing all widgets:
 const widgetData: Record<string, DataFrame[]> = {};
-for (const { widgetId, result } of widgetResults) {
-  widgetData[widgetId] = result.frames;
+for (const outcome of widgetResults) {
+  if (outcome.status === "fulfilled") {
+    widgetData[outcome.widgetId] = outcome.result.frames;
+  }
 }
 
 const snapshot = runtime.serializeSession(session, widgetData);
@@ -255,7 +261,7 @@ Preferred runtime bridge:
 
 ```ts
 // Register render targets before applying layout.
-runtime.registerWidgetTargets({ w1: widgetEl1, w2: widgetEl2 });
+const unregister = runtime.registerWidgetTargets({ w1: widgetEl1, w2: widgetEl2 });
 
 // Apply the grid layout — stores the grid entry internally.
 await runtime.applyDashboardLayout({ session, gridId: "gridstack", target: gridTarget });
@@ -265,12 +271,13 @@ const unbind = await runtime.bindLayoutResize(session);
 
 // later on unmount
 unbind();
+unregister();
 ```
 
 Or use the single-call convenience:
 
 ```ts
-runtime.registerWidgetTargets({ w1: widgetEl1, w2: widgetEl2 });
+const unregister = runtime.registerWidgetTargets({ w1: widgetEl1, w2: widgetEl2 });
 
 const { unmount } = await runtime.mountDashboard({
   session,
@@ -281,6 +288,7 @@ const { unmount } = await runtime.mountDashboard({
 
 // later on unmount
 unmount();
+unregister();
 ```
 
 This keeps host wiring thin while preserving headless core boundaries.

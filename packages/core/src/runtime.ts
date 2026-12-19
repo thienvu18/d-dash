@@ -32,9 +32,11 @@ export type ResolvedVariables = Record<string, string | string[]>;
 
 /** Runtime context forwarded through query and render paths. */
 export type RuntimeContext = {
+  /** Signal forwarded to the datasource and renderer for this execution. */
   signal?: AbortSignal;
   traceId: string;
   featureFlags?: Record<string, boolean>;
+  /** @deprecated Use `signal` to observe cancellation. */
   cancellation?: {
     isCancelled: boolean;
   };

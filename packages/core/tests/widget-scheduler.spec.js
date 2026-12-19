@@ -277,7 +277,7 @@ test("mount binds resize before query, abort tears down scope", async () => {
     subscribeLayoutChanges() { subscribed = true; return () => { subscribed = false; }; },
   });
   const scope = {};
-  runtime.registerWidgetTargets({ a: {} }, { scope });
+  const unregister = runtime.registerWidgetTargets({ a: {} }, { scope });
   const mount = runtime.mountDashboard({ ...input, gridId: "grid", gridTarget: {}, scope, signal: controller.signal });
   await flush();
   assert.equal(calls.length, 1);
@@ -286,6 +286,7 @@ test("mount binds resize before query, abort tears down scope", async () => {
   const result = await mount;
   assert.equal(result.widgetResults[0].status, "cancelled");
   assert.equal(subscribed, false);
+  unregister();
   assert.equal((await runtime.executeWidget({ ...input, scope, widgetId: "a" })).error.code, "RUNTIME_TARGET_MISSING");
 });
 
@@ -369,14 +370,13 @@ function failingGridCleanup(t, options) {
   };
 }
 
-test("RT47 throwing unsubscribe still releases the widget target and grid", async t => {
+test("RT47 throwing unsubscribe releases the grid and leaves widget registration to its caller", async t => {
   const { runtime, input, targets } = failingGridCleanup(t);
   const { unmount } = await runtime.mountDashboard(input);
   unmount();
   const result = await runtime.executeWidget({ ...input, widgetId: "a" });
-  assert.equal(result.status, "rejected");
-  assert.equal(result.error.code, "RUNTIME_TARGET_MISSING");
-  assert.deepEqual(targets, ["old"]);
+  assert.equal(result.status, "fulfilled");
+  assert.deepEqual(targets, ["old", "old"]);
   await assert.rejects(runtime.bindLayoutResize(input.session, input), { code: "RUNTIME_TARGET_MISSING" });
 });
 
