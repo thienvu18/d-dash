@@ -350,17 +350,15 @@ export function createRestDatasourceAdapter(
         context: { traceId: context.traceId },
       };
 
-      // Build abort controller for timeout, if configured.
-      let signal: AbortSignal | undefined;
-      let timeoutId: ReturnType<typeof setTimeout> | undefined;
-      if (timeoutMs > 0) {
-        const controller = new AbortController();
-        signal = controller.signal;
-        timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-      }
+      const callerSignal = context.signal;
+      const controller = timeoutMs > 0 ? new AbortController() : undefined;
+      const abortRequest = () => controller?.abort(callerSignal?.reason);
+      const timeoutId = controller && setTimeout(() => controller.abort(), timeoutMs);
+      if (controller) callerSignal?.addEventListener("abort", abortRequest, { once: true });
 
       let raw: unknown;
       try {
+        callerSignal?.throwIfAborted();
         const response = await resolveFetch(`${options.baseUrl}/query`, {
           method: "POST",
           headers: {
@@ -368,7 +366,7 @@ export function createRestDatasourceAdapter(
             ...options.headers,
           },
           body: JSON.stringify(envelope),
-          signal,
+          signal: controller?.signal ?? callerSignal,
         });
 
         if (!response.ok) {
@@ -387,21 +385,25 @@ export function createRestDatasourceAdapter(
 
         raw = await response.json();
       } catch (err) {
+        const cancelled = callerSignal?.aborted;
         const isAbort = err instanceof Error && err.name === "AbortError";
         return {
           status: "error",
           frames: [],
           error: {
             code: "DATASOURCE_QUERY_FAILED",
-            message: isAbort
-              ? `Request to datasource '${options.id}' timed out.`
-              : `Network error querying datasource '${options.id}'.`,
-            retriable: !isAbort,
+            message: cancelled
+              ? `Request to datasource '${options.id}' was cancelled.`
+              : isAbort
+                ? `Request to datasource '${options.id}' timed out.`
+                : `Network error querying datasource '${options.id}'.`,
+            retriable: !cancelled && !isAbort,
           },
         };
       } finally {
         if (timeoutId !== undefined) {
           clearTimeout(timeoutId);
+          callerSignal?.removeEventListener("abort", abortRequest);
         }
       }
 

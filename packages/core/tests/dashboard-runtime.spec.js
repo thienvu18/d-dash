@@ -59,6 +59,44 @@ function makeTwoWidgetDashboard() {
 }
 
 describe("createDashboardRuntime", () => {
+  test("collector preserves live query windows and timestamps only at serialization", async (t) => {
+    const opened = 1_710_000_000_000;
+    t.mock.timers.enable({ apis: ["Date"], now: opened });
+    const registry = createAdapterRegistry();
+    const queries = [];
+    registry.registerDatasource({
+      id: "metrics",
+      async query(request) {
+        queries.push(request);
+        return { status: "success", frames: [] };
+      },
+    });
+    registry.registerVisualization({ type: "timeseries", render() {} });
+    const runtime = createDashboardRuntime({ registry });
+    const dashboard = makeTwoWidgetDashboard();
+    dashboard.widgets[1].timeRange = { type: "relative", value: "now-1h" };
+    dashboard.layout.push({ id: "l3", x: 0, y: 4, w: 6, h: 4 });
+    dashboard.widgets.push({
+      ...dashboard.widgets[0], id: "w3", layoutId: "l3",
+      timeRange: { type: "absolute", from: opened - 500, to: opened },
+    });
+    const session = runtime.createSession(dashboard);
+    const input = { session, context: { traceId: "snapshot" } };
+    runtime.registerWidgetTargets({ w1: {}, w2: {}, w3: {} });
+    t.mock.timers.tick(5000);
+    await runtime.executeAllWidgets(input);
+    const live = queries.splice(0);
+    const results = await runtime.collectWidgetFrames(input);
+    assert.deepEqual(queries, live);
+    assert.deepEqual(queries.map(q => q.timeRange.to), [opened, opened + 5000, opened]);
+    t.mock.timers.tick(1000);
+    const frames = Object.fromEntries(results.map(r => [r.widgetId, r.result.frames]));
+    assert.deepEqual(runtime.serializeSession(session, frames), {
+      dashboard, capturedAt: opened + 6000, resolvedVariables: undefined,
+      widgetData: { w1: [], w2: [], w3: [] },
+    });
+  });
+
   test("forwards the dashboard step and lets widgets override it", async () => {
     const registry = createAdapterRegistry();
     const steps = [];
@@ -249,6 +287,45 @@ describe("createDashboardRuntime", () => {
     unsubscribe();
     assert.equal(emitLayoutChange, null);
   });
+
+  for (const mode of ["throw", "reject"]) {
+    test(`bindLayoutResize isolates a resize failure (${mode}) from other widgets`, async (t) => {
+      const registry = createAdapterRegistry();
+      const failure = new Error("resize failed");
+      const log = t.mock.method(console, "error", () => {});
+      const resized = [];
+      registry.registerVisualization({
+        type: "timeseries",
+        render() {},
+        resize(target) {
+          if (target === "first") {
+            if (mode === "throw") throw failure;
+            return Promise.reject(failure);
+          }
+          resized.push(target);
+        },
+      });
+      let emit;
+      registry.registerGrid({
+        id: "gridstack", init() {}, applyLayout() {}, destroy() {},
+        subscribeLayoutChanges(_, handler) {
+          emit = handler;
+          return () => {};
+        },
+      });
+      const runtime = createDashboardRuntime({ registry });
+      const session = runtime.createSession(makeTwoWidgetDashboard());
+      runtime.registerWidgetTargets({ w1: "first", w2: "second" });
+      await runtime.applyDashboardLayout({ session, gridId: "gridstack", target: {} });
+      const unsubscribe = await runtime.bindLayoutResize(session);
+      emit([{ widgetId: "w1" }, { widgetId: "w2" }]);
+      assert.deepEqual(resized, ["second"]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(log.mock.callCount(), 1);
+      assert.equal(log.mock.calls[0].arguments.at(-1), failure);
+      unsubscribe();
+    });
+  }
 
   test("bindLayoutResize returns no-op unsubscribe when grid adapter lacks subscriptions", async () => {
     const registry = createAdapterRegistry();
@@ -632,7 +709,9 @@ describe("createDashboardRuntime", () => {
       context: { traceId: "trace-runtime-1" },
     });
 
-    assert.equal(result.status, "success");
+    assert.equal(result.status, "fulfilled");
+    assert.equal(result.widgetId, "w1");
+    assert.equal(result.result.status, "success");
     assert.equal(renderCount, 1);
   });
 
@@ -701,11 +780,12 @@ describe("createDashboardRuntime", () => {
       results.map((entry) => entry.widgetId),
       ["w1", "w2"],
     );
+    assert.deepEqual(results.map((entry) => entry.status), ["fulfilled", "fulfilled"]);
     assert.equal(results[0].result.status, "success");
     assert.equal(results[1].result.status, "success");
   });
 
-  test("executeAllWidgets throws when a widget target is missing", async () => {
+  test("executeAllWidgets isolates a missing target to the affected widget", async () => {
     const registry = createAdapterRegistry();
     registry.registerDatasource({
       id: "metrics",
@@ -723,20 +803,15 @@ describe("createDashboardRuntime", () => {
 
     // Only register w1 — w2 is intentionally left missing to trigger the error.
     runtime.registerWidgetTargets({ w1: {} });
-    await assert.rejects(
-      runtime.executeAllWidgets({
-        session,
-        context: { traceId: "trace-runtime-4" },
-      }),
-      (error) => {
-        assert.equal(error?.code, "RUNTIME_TARGET_MISSING");
-        assert.match(
-          String(error?.message),
-          /Missing render target for widget 'w2'/,
-        );
-        return true;
-      },
-    );
+    const [first, missing] = await runtime.executeAllWidgets({
+      session,
+      context: { traceId: "trace-runtime-4" },
+    });
+    assert.equal(first.status, "fulfilled");
+    assert.equal(missing.widgetId, "w2");
+    assert.equal(missing.status, "rejected");
+    assert.equal(missing.error.code, "RUNTIME_TARGET_MISSING");
+    assert.match(missing.error.message, /Missing render target for widget 'w2'/);
   });
 
   test("createSession throws structured schema error for invalid dashboard", () => {
@@ -1179,10 +1254,12 @@ describe("createDashboardRuntime", () => {
     assert.equal(events[1].type, "widget.execute.completed");
     assert.equal(events[1].widgetId, "w1");
     assert.equal(events[1].status, "success");
+    assert.ok(events[0].runId);
+    assert.equal(events[1].runId, events[0].runId);
     assert.ok(typeof events[1].durationMs === "number");
   });
 
-  test("onEvent emits started and failed events when executeWidget throws", async () => {
+  test("a thrown query produces a rejected result and one failed event", async () => {
     const registry = createAdapterRegistry();
     registry.registerDatasource({
       id: "metrics",
@@ -1206,15 +1283,17 @@ describe("createDashboardRuntime", () => {
 
     const session = runtime.createSession(makeDashboard());
 
-    await assert.rejects(
-      runtime.executeWidget({
-        session,
-        widgetId: "w1",
-        target: {},
-        context: { traceId: "trace-events-2" },
-      }),
-    );
+    const execution = await runtime.executeWidget({
+      session,
+      widgetId: "w1",
+      target: {},
+      runId: "run-2",
+      context: { traceId: "trace-events-2" },
+    });
 
+    assert.equal(execution.status, "rejected");
+    assert.equal(execution.error, events[1].error);
+    assert.equal(events[1].runId, "run-2");
     assert.equal(events.length, 2);
     assert.equal(events[0].type, "widget.execute.started");
     assert.equal(events[1].type, "widget.execute.failed");

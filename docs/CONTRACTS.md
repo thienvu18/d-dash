@@ -108,6 +108,19 @@ Practical implication for resize handling:
 2. Runtime may orchestrate grid-change to visualization `resize(...)` calls.
 3. DOM-specific strategies (for example ResizeObserver timing) remain in host/adapters.
 
+### Asynchronous visualization rendering
+
+An adapter can now resolve `render(request, target)` with a synchronous
+`() => void` commit function. Existing `void` and `Promise<void>` results remain
+valid. Core passes the widget signal in `request.context.signal`. Cancellation
+and timeout invalidate pending commits even if preparation continues.
+
+Hosts calling `render` directly, including snapshot viewers, must await its
+result, check that the mount is still current and the signal is active, and
+invoke any returned commit once with no arguments. Adapters that perform
+their own writes after asynchronous work must guard those writes themselves.
+See the [adapter migration example](../packages/core/README.md#migrating-asynchronous-visualization-adapters).
+
 ## 9. Open-Source Governance for Contracts
 
 1. Contract-breaking proposals require explicit reviewer approval.

@@ -2,9 +2,9 @@ import type {
   DatasourceAdapter,
   GridAdapter,
   VisualizationAdapter,
-} from "./adapters";
-import type { DDashError } from "./errors";
-import type { VisualizationKind } from "./schema";
+} from "./adapters.js";
+import type { DDashError } from "./errors.js";
+import type { VisualizationKind } from "./schema.js";
 
 /** Registry behavior for handling duplicate adapter identifiers. */
 export type RegistryDuplicatePolicy = "reject" | "replace";

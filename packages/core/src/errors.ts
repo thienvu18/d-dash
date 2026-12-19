@@ -1,4 +1,4 @@
-import type { JsonObject } from "./json";
+import type { JsonObject } from "./json.js";
 
 /** Stable machine-readable error codes used in public d-dash contracts. */
 export type DDashErrorCode =
@@ -6,6 +6,7 @@ export type DDashErrorCode =
   | "SCHEMA_UNSUPPORTED_VERSION"
   | "RUNTIME_WIDGET_NOT_FOUND"
   | "RUNTIME_TARGET_MISSING"
+  | "RUNTIME_WIDGET_TIMEOUT"
   | "REGISTRY_DUPLICATE_ADAPTER"
   | "REGISTRY_ADAPTER_NOT_FOUND"
   | "TIME_RANGE_RESOLVE_FAILED"

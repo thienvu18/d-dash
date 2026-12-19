@@ -1,4 +1,4 @@
-import type { PersistedDashboard, SchemaVersion } from "./schema";
+import type { PersistedDashboard, SchemaVersion } from "./schema.js";
 
 /** Generic persisted dashboard shape that allows unsupported schema versions. */
 export type VersionedPersistedDashboard = Omit<

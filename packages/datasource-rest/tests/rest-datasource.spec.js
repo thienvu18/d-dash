@@ -343,6 +343,51 @@ describe("createRestDatasourceAdapter", () => {
     assert.match(String(result.error.message), /timed out/);
   });
 
+  for (const timeoutMs of [0, 30_000]) {
+    test(`cancels the HTTP request with an adapter timeout of ${timeoutMs}ms`, async () => {
+      const caller = new AbortController();
+      const request = Promise.withResolvers();
+      let transportSignal;
+      const adapter = createRestDatasourceAdapter({
+        id: "metrics",
+        baseUrl: BASE_URL,
+        timeoutMs,
+        fetch: (_, { signal }) => {
+          transportSignal = signal;
+          signal?.addEventListener("abort", () => request.reject(signal.reason), { once: true });
+          return request.promise;
+        },
+      });
+
+      const query = adapter.query(
+        { metric: "cpu.usage", timeRange: makeTimeRange() },
+        { ...makeContext(), signal: caller.signal },
+      );
+      caller.abort(new Error("query superseded"));
+      assert.equal(transportSignal?.aborted, true);
+      assert.equal(transportSignal.reason, caller.signal.reason);
+      const result = await query;
+      assert.equal(result.error.code, "DATASOURCE_QUERY_FAILED");
+      assert.equal(result.error.retriable, false);
+      assert.match(result.error.message, /cancelled/);
+    });
+  }
+
+  test("does not start an HTTP request when the caller is already cancelled", async (t) => {
+    const fetch = t.mock.fn();
+    const adapter = createRestDatasourceAdapter({
+      id: "metrics",
+      baseUrl: BASE_URL,
+      fetch,
+    });
+    const result = await adapter.query(
+      { metric: "cpu.usage", timeRange: makeTimeRange() },
+      { ...makeContext(), signal: AbortSignal.abort() },
+    );
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.match(result.error.message, /cancelled/);
+  });
+
   // ---------------------------------------------------------------------------
   // Field label passthrough
   // ---------------------------------------------------------------------------

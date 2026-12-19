@@ -41,6 +41,10 @@ Recommended behavior:
 2. Map transport errors to structured error codes.
 3. Normalize all successful data into DataFrame arrays.
 4. Return partial status when only part of query succeeds.
+5. Pass `context.signal` to the transport when supported. Preserve any
+   adapter-specific timeout and release the timer and cancellation listener
+   when the request settles. Runtime cancellation releases a scheduler slot
+   even if an adapter keeps its transport request running.
 
 ### 3.1 REST Adapter Notes
 

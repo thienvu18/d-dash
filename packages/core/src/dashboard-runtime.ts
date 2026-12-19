@@ -2,11 +2,12 @@ import type {
   DatasourceQueryResult,
   GridLayoutChange,
   MetricSearchResult,
-} from "./adapters";
-import type { DDashError } from "./errors";
-import { executeWidget as executeWidgetOperation, substituteVariableInString } from "./execution.js";
-import type { JsonObject } from "./json";
-import type { AdapterRegistry } from "./registry";
+} from "./adapters.js";
+import type { DDashError } from "./errors.js";
+import { buildWidgetExecutionRequest, executeWidgetQuery, executeWidgetRender, substituteVariableInString } from "./execution.js";
+import { createWidgetScheduler } from "./widget-scheduler.js";
+import type { JsonObject } from "./json.js";
+import type { AdapterRegistry } from "./registry.js";
 import {
   resolveDashboardTimeRange,
   type ResolvedTimeRange,
@@ -17,7 +18,7 @@ import type {
   MetricDefinition,
   PersistedDashboard,
   PersistedWidget,
-} from "./schema";
+} from "./schema.js";
 import {
   toSchemaValidationError,
   validatePersistedDashboard,
@@ -26,13 +27,15 @@ import {
 } from "./validation.js";
 
 /** Discriminated union of observable events emitted during widget execution. */
-export type RuntimeEvent =
+export type RuntimeEvent = { runId: string } & (
+  | { type: "widget.execute.cancelled"; widgetId: string; dashboardId: string }
   | { type: "widget.execute.started"; widgetId: string; dashboardId: string }
   | {
       type: "widget.execute.completed";
       widgetId: string;
       dashboardId: string;
       durationMs: number;
+      result: DatasourceQueryResult;
       status: "success" | "partial" | "error";
       /** Resolved (variable-substituted) display properties for this widget. */
       resolvedDisplay?: { title?: string; description?: string };
@@ -43,7 +46,8 @@ export type RuntimeEvent =
       dashboardId: string;
       durationMs: number;
       error: unknown;
-    };
+    }
+);
 
 export type RuntimeEventHandler = (event: RuntimeEvent) => void;
 
@@ -51,6 +55,10 @@ export type RuntimeEventHandler = (event: RuntimeEvent) => void;
 export type DashboardRuntimeOptions = {
   registry: AdapterRegistry;
   now?: () => number;
+  /** Maximum active widget jobs per runtime, including single runs and frame collection. Defaults to 3. */
+  maxConcurrentWidgets?: number;
+  /** Milliseconds allowed from the time a widget starts. Time spent queued is excluded. Defaults to 60,000. */
+  widgetTimeoutMs?: number;
   /** Optional observer called for each widget execution lifecycle event. */
   onEvent?: RuntimeEventHandler;
 };
@@ -68,25 +76,47 @@ export type DashboardSession = {
   resolvedVariables?: ResolvedVariables;
 };
 
+type Scoped = {
+  /** Isolates target and grid registrations. Omit to use the runtime's default scope. */
+  scope?: object;
+};
+
+type RunOptions = Scoped & {
+  /** Caller-owned cancellation for this run. */
+  signal?: AbortSignal;
+  /** Correlates this run's widget events. The runtime assigns an ID when omitted. */
+  runId?: string;
+};
+
 /** Inputs for executing a single widget in a session. */
-export type ExecuteSessionWidgetInput<TTarget = unknown> = {
+export type ExecuteSessionWidgetInput<TTarget = unknown> = RunOptions & {
   session: DashboardSession;
   widgetId: string;
-  target: TTarget;
+  target?: TTarget;
   context: RuntimeContext;
 };
 
 /** Inputs for executing all widgets in a session. */
-export type ExecuteAllWidgetsInput = {
+export type ExecuteAllWidgetsInput = RunOptions & {
   session: DashboardSession;
   context: RuntimeContext;
+  /** Widget IDs in preferred start order among ready jobs in this batch. */
+  priority?: string[];
+  /** Prerequisite widget IDs in this batch. A prerequisite need only settle. */
+  dependencies?: Record<string, string[]>;
 };
 
-/** Widget execution result tuple for batch execution APIs. */
-export type ExecuteWidgetResult = {
-  widgetId: string;
-  result: DatasourceQueryResult;
-};
+/**
+ * Query-only execution inputs.
+ * @experimental
+ */
+export type CollectWidgetFramesInput = Omit<ExecuteAllWidgetsInput, "scope" | "runId">;
+
+/** Outcome of a scheduled widget. A fulfilled execution carries the datasource result, including datasource errors. */
+export type ExecuteWidgetResult =
+  | { widgetId: string; status: "fulfilled"; result: DatasourceQueryResult }
+  | { widgetId: string; status: "rejected"; error: unknown }
+  | { widgetId: string; status: "cancelled" };
 
 /** Preflight result for adapter availability checks. */
 export type DashboardPreflightResult = {
@@ -96,14 +126,14 @@ export type DashboardPreflightResult = {
 };
 
 /** Inputs for applying persisted dashboard layout through a grid adapter. */
-export type ApplyDashboardLayoutInput<TTarget = unknown> = {
+export type ApplyDashboardLayoutInput<TTarget = unknown> = Scoped & {
   session: DashboardSession;
   gridId: string;
   target: TTarget;
 };
 
 /** Inputs for the mountDashboard convenience method. */
-export type MountDashboardInput<TGridTarget = unknown> = {
+export type MountDashboardInput<TGridTarget = unknown> = ExecuteAllWidgetsInput & {
   session: DashboardSession;
   gridId: string;
   gridTarget: TGridTarget;
@@ -124,17 +154,23 @@ export type MountDashboardResult = {
  */
 export type BoundDashboardSession = {
   readonly session: DashboardSession;
+  /** Unbind resize before reapplying layout and bind it again afterwards, even on the same target. */
   applyLayout<TTarget = unknown>(
     input: Omit<ApplyDashboardLayoutInput<TTarget>, "session">,
   ): Promise<void>;
-  bindLayoutResize(): Promise<() => void>;
+  bindLayoutResize(options?: Scoped): Promise<() => void>;
   executeWidget<TTarget = unknown>(
     input: Omit<ExecuteSessionWidgetInput<TTarget>, "session">,
-  ): Promise<DatasourceQueryResult>;
+  ): Promise<ExecuteWidgetResult>;
   executeAllWidgets(
     input: Omit<ExecuteAllWidgetsInput, "session">,
   ): Promise<ExecuteWidgetResult[]>;
-  registerWidgetTargets<TTarget = unknown>(targets: Record<string, TTarget>): void;
+  /**
+   * Collects frames from this session through the shared scheduler without rendering.
+   * @experimental
+   */
+  collectWidgetFrames(input: Omit<CollectWidgetFramesInput, "session">): Promise<ExecuteWidgetResult[]>;
+  registerWidgetTargets<TTarget = unknown>(targets: Record<string, TTarget>, options?: Scoped): () => void;
   mount<TGridTarget = unknown>(
     input: Omit<MountDashboardInput<TGridTarget>, "session">,
   ): Promise<MountDashboardResult>;
@@ -145,6 +181,7 @@ export type BoundDashboardSession = {
   updateVariables(
     variableValues: Record<string, string | string[]>,
     context: RuntimeContext,
+    options?: Omit<ExecuteAllWidgetsInput, "session" | "context">,
   ): Promise<ExecuteWidgetResult[]>;
 };
 
@@ -161,7 +198,7 @@ export type BoundDashboardSession = {
 export type SerializedSnapshot = {
   dashboard: PersistedDashboard;
   capturedAt: number;
-  widgetData: Record<string, import("./adapters").DataFrame[]>;
+  widgetData: Record<string, import("./adapters.js").DataFrame[]>;
   resolvedVariables?: ResolvedVariables;
 };
 
@@ -170,7 +207,8 @@ export type DashboardRuntimeError = DDashError & {
   code:
     | "SCHEMA_INVALID"
     | "RUNTIME_WIDGET_NOT_FOUND"
-    | "RUNTIME_TARGET_MISSING";
+    | "RUNTIME_TARGET_MISSING"
+    | "RUNTIME_WIDGET_TIMEOUT";
 };
 
 /** Public dashboard runtime API surface. */
@@ -180,7 +218,7 @@ export type DashboardRuntime = {
    * during layout-resize orchestration without requiring a separate execute call.
    * @experimental
    */
-  registerWidgetTargets<TTarget = unknown>(targets: Record<string, TTarget>): void;
+  registerWidgetTargets<TTarget = unknown>(targets: Record<string, TTarget>, options?: Scoped): () => void;
   /**
    * Returns a session handle with all methods pre-bound to the given session,
    * eliminating the need to re-pass `session` on every subsequent call.
@@ -211,10 +249,15 @@ export type DashboardRuntime = {
     >
   ): Promise<ValidationResult>;
   preflightDashboard(dashboard: PersistedDashboard): DashboardPreflightResult;
+  /**
+   * Each application replaces the grid entry, even for the same target.
+   * Unbind the previous resize listener first, then call bindLayoutResize
+   * after this promise resolves using the same scope.
+   */
   applyDashboardLayout<TTarget = unknown>(
     input: ApplyDashboardLayoutInput<TTarget>
   ): Promise<void>;
-  bindLayoutResize(session: DashboardSession): Promise<() => void>;
+  bindLayoutResize(session: DashboardSession, options?: Scoped): Promise<() => void>;
   createSession(dashboard: PersistedDashboard): DashboardSession;
   createSessionWithRegistryMetrics(
     dashboard: PersistedDashboard,
@@ -225,10 +268,15 @@ export type DashboardRuntime = {
   ): Promise<DashboardSession>;
   executeWidget<TTarget = unknown>(
     input: ExecuteSessionWidgetInput<TTarget>
-  ): Promise<DatasourceQueryResult>;
+  ): Promise<ExecuteWidgetResult>;
   executeAllWidgets(
     input: ExecuteAllWidgetsInput
   ): Promise<ExecuteWidgetResult[]>;
+  /**
+   * Collects frames through the shared scheduler without resolving a render target.
+   * @experimental
+   */
+  collectWidgetFrames(input: CollectWidgetFramesInput): Promise<ExecuteWidgetResult[]>;
   discoverMetrics(datasourceId?: string): Promise<MetricDefinition[]>;
   /**
    * Searches for metrics across datasources with pagination support.
@@ -256,6 +304,7 @@ export type DashboardRuntime = {
   resolveVariables(
     session: DashboardSession,
     overrides?: Record<string, string | string[]>,
+    signal?: AbortSignal,
   ): Promise<ResolvedVariables>;
   /**
    * Serializes a session and its cached widget data into a portable snapshot object.
@@ -264,7 +313,7 @@ export type DashboardRuntime = {
    */
   serializeSession(
     session: DashboardSession,
-    widgetData: Record<string, import("./adapters").DataFrame[]>,
+    widgetData: Record<string, import("./adapters.js").DataFrame[]>,
   ): SerializedSnapshot;
   /**
    * Reconstructs a `DashboardSession` from a previously serialized snapshot.
@@ -280,12 +329,90 @@ export function createDashboardRuntime(
   options: DashboardRuntimeOptions
 ): DashboardRuntime {
   const getNow = options.now ?? Date.now;
-  // Populated by executeWidget and registerWidgetTargets so that executeAllWidgets
-  // and bindLayoutResize can resolve targets without requiring the host to pass them.
-  const widgetTargets = new Map<string, unknown>();
-  // Keyed by dashboardId. Stores the gridId and grid target set by applyDashboardLayout
-  // so that bindLayoutResize needs no extra input — one dashboard maps to one grid.
-  const gridEntries = new Map<string, { gridId: string; target: unknown }>();
+  const schedule = createWidgetScheduler(options.maxConcurrentWidgets ?? 3, options.widgetTimeoutMs ?? 60000);
+  const defaultScope = {};
+  const scopes = new WeakMap<object, {
+    targets: Map<string, { target: unknown }>;
+    grids: Map<string, { gridId: string; target: unknown; mounting?: AbortController }>;
+  }>();
+  function scoped(scope = defaultScope) {
+    let state = scopes.get(scope);
+    if (!state) {
+      state = { targets: new Map(), grids: new Map() };
+      scopes.set(scope, state);
+    }
+    return state;
+  }
+
+  let nextRun = 0;
+  // Observers must never change a widget outcome or interrupt scheduler cleanup.
+  async function notifyObserver(event: RuntimeEvent) {
+    try {
+      await options.onEvent?.(event);
+    } catch (error) {
+      console.error("[d-dash] widget event observer failed", error);
+    }
+  }
+
+  function run(input: ExecuteAllWidgetsInput, collect = false, explicitTarget?: unknown) {
+    const { session, context } = input;
+    const dashboardId = session.dashboard.dashboardId;
+    const runId = input.runId ?? `run-${++nextRun}`;
+    const emit = collect || !options.onEvent ? undefined : notifyObserver;
+    const widgets = new Map(session.widgets.map(widget => [widget.id, widget]));
+
+    return schedule(input, async (widget, signal) => {
+      const widgetId = widget.id;
+      emit?.({ type: "widget.execute.started", dashboardId, widgetId, runId });
+      signal.throwIfAborted();
+      const target = collect || explicitTarget !== undefined
+        ? explicitTarget
+        : scoped(input.scope).targets.get(widgetId)?.target;
+      if (!collect && target === undefined) {
+        throw new DashboardRuntimeException(
+          "RUNTIME_TARGET_MISSING",
+          `Missing render target for widget '${widgetId}'.`,
+          { widgetId },
+        );
+      }
+      const request = buildWidgetExecutionRequest({
+        dashboardId, widget,
+        dashboardTimeRange: session.dashboardTimeRange,
+        dashboardStepSeconds: session.dashboard.stepSeconds,
+        context: { ...context, signal },
+      });
+      const result = await executeWidgetQuery(options.registry, request);
+      signal.throwIfAborted();
+      if (!collect && result.status !== "error") {
+        await executeWidgetRender(options.registry, { request, frames: result.frames, target });
+        signal.throwIfAborted();
+      }
+      return { widgetId, status: "fulfilled", result };
+    }, (outcome, durationMs) => {
+      if (!emit) return;
+      const { widgetId } = outcome;
+      const base = { dashboardId, widgetId, runId, durationMs };
+      if (outcome.status === "cancelled") {
+        emit({ ...base, type: "widget.execute.cancelled" });
+      } else if (outcome.status === "rejected") {
+        emit({ ...base, type: "widget.execute.failed", error: outcome.error });
+      } else {
+        const display = widgets.get(widgetId)?.display;
+        const vars = context.resolvedVariables;
+        const resolve = (value?: string) =>
+          vars && typeof value === "string" ? substituteVariableInString(value, vars) : value;
+        emit({
+          ...base, type: "widget.execute.completed",
+          status: outcome.result.status, result: outcome.result,
+          resolvedDisplay: display ? {
+            title: resolve(display.title), description: resolve(display.description),
+          } : undefined,
+        });
+      }
+    }, widgetId => new DashboardRuntimeException(
+      "RUNTIME_WIDGET_TIMEOUT", `Widget '${widgetId}' timed out.`, { widgetId },
+    ));
+  }
 
   return {
     validateDashboard(
@@ -358,10 +485,14 @@ export function createDashboardRuntime(
     ): Promise<void> {
       const adapter = options.registry.requireGrid(input.gridId);
       // Store gridId and target keyed by dashboardId — one dashboard maps to one grid.
-      gridEntries.set(input.session.dashboard.dashboardId, {
+      const { grids } = scoped(input.scope);
+      const id = input.session.dashboard.dashboardId;
+      const previous = grids.get(id);
+      grids.set(id, {
         gridId: input.gridId,
         target: input.target,
       });
+      previous?.mounting?.abort();
 
       // Build a widgetId lookup keyed by layoutId so layout items map to widget identifiers.
       const widgetByLayoutId = new Map<string, string>();
@@ -389,8 +520,9 @@ export function createDashboardRuntime(
     },
 
     async bindLayoutResize(
-      session: DashboardSession
+      session: DashboardSession, { scope }: Scoped = {},
     ): Promise<() => void> {
+      const { targets: widgetTargets, grids: gridEntries } = scoped(scope);
       const dashboardId = session.dashboard.dashboardId;
       const gridEntry = gridEntries.get(dashboardId);
       if (gridEntry === undefined) {
@@ -411,9 +543,11 @@ export function createDashboardRuntime(
         widgetById.set(widget.id, widget);
       }
 
+      let active = true;
       const unsubscribe = await grid.subscribeLayoutChanges(
         gridEntry.target,
         (changes) => {
+          if (!active || gridEntries.get(dashboardId) !== gridEntry) return;
           // Resize each affected widget once per grid event batch.
           const touchedWidgetIds = new Set(
             changes.map((change) => change.widgetId)
@@ -425,7 +559,7 @@ export function createDashboardRuntime(
               continue;
             }
 
-            const target = widgetTargets.get(widget.id);
+            const target = widgetTargets.get(widget.id)?.target;
             if (target === undefined) {
               continue;
             }
@@ -433,18 +567,37 @@ export function createDashboardRuntime(
             const adapter = options.registry.requireVisualization(
               widget.visualization.type
             );
-            adapter.resize?.(target as unknown);
+            const reportResizeError = (error: unknown) => {
+              console.error("[d-dash] widget resize failed", widgetId, error);
+            };
+            try {
+              adapter.resize?.(target)?.catch(reportResizeError);
+            } catch (error) {
+              reportResizeError(error);
+            }
           }
         }
       );
 
-      return unsubscribe;
+      return () => {
+        if (!active) return;
+        active = false;
+        unsubscribe();
+      };
     },
 
-    registerWidgetTargets<TTarget = unknown>(targets: Record<string, TTarget>): void {
-      for (const [widgetId, target] of Object.entries(targets)) {
-        widgetTargets.set(widgetId, target as unknown);
-      }
+    registerWidgetTargets(targets, { scope } = {}) {
+      const entries = scoped(scope).targets;
+      const registrations = Object.entries(targets).map(([id, target]) => {
+        const entry = { target };
+        entries.set(id, entry);
+        return { id, entry };
+      });
+      return () => {
+        for (const { id, entry } of registrations) {
+          if (entries.get(id) === entry) entries.delete(id);
+        }
+      };
     },
 
     createBoundSession(session: DashboardSession): BoundDashboardSession {
@@ -457,12 +610,12 @@ export function createDashboardRuntime(
         ): Promise<void> {
           return runtime.applyDashboardLayout({ ...input, session });
         },
-        bindLayoutResize(): Promise<() => void> {
-          return runtime.bindLayoutResize(session);
+        bindLayoutResize(options?: Scoped): Promise<() => void> {
+          return runtime.bindLayoutResize(session, options);
         },
         executeWidget<TTarget = unknown>(
           input: Omit<ExecuteSessionWidgetInput<TTarget>, "session">,
-        ): Promise<DatasourceQueryResult> {
+        ): Promise<ExecuteWidgetResult> {
           return runtime.executeWidget({ ...input, session });
         },
         executeAllWidgets(
@@ -470,8 +623,11 @@ export function createDashboardRuntime(
         ): Promise<ExecuteWidgetResult[]> {
           return runtime.executeAllWidgets({ ...input, session });
         },
-        registerWidgetTargets<TTarget = unknown>(targets: Record<string, TTarget>): void {
-          runtime.registerWidgetTargets(targets);
+        collectWidgetFrames(input) {
+          return runtime.collectWidgetFrames({ ...input, session });
+        },
+        registerWidgetTargets(targets, options) {
+          return runtime.registerWidgetTargets(targets, options);
         },
         mount<TGridTarget = unknown>(
           input: Omit<
@@ -484,14 +640,20 @@ export function createDashboardRuntime(
         async updateVariables(
           variableValues: Record<string, string | string[]>,
           context: RuntimeContext,
+          options: Omit<ExecuteAllWidgetsInput, "session" | "context"> = {},
         ): Promise<ExecuteWidgetResult[]> {
-          // Merge override values with the current resolved variables.
-          const updated = await runtime.resolveVariables(session, variableValues);
-          // Mutate the session's resolvedVariables in place so subsequent calls see the new values.
-          session.resolvedVariables = updated;
+          const { signal } = options;
+          try {
+            const updated = await runtime.resolveVariables(session, variableValues, signal);
+            if (!signal?.aborted) session.resolvedVariables = updated;
+          } catch (error) {
+            if (!signal?.aborted) throw error;
+          }
+          // An aborted batch still produces one cancelled outcome and event per widget.
           return runtime.executeAllWidgets({
+            ...options,
             session,
-            context: { ...context, resolvedVariables: updated },
+            context: { ...context, resolvedVariables: session.resolvedVariables },
           });
         },
       };
@@ -500,22 +662,54 @@ export function createDashboardRuntime(
     async mountDashboard<TGridTarget = unknown>(
       input: MountDashboardInput<TGridTarget>,
     ): Promise<MountDashboardResult> {
-      await this.applyDashboardLayout({
-        session: input.session,
-        gridId: input.gridId,
-        target: input.gridTarget,
+      const { scope, session, signal } = input;
+      // A skipped mount must not replace the current grid registration.
+      if (signal?.aborted) {
+        return { widgetResults: await this.executeAllWidgets(input), unmount() {} };
+      }
+      options.registry.requireGrid(input.gridId);
+      const state = scoped(scope);
+      const id = session.dashboard.dashboardId;
+      const layout = this.applyDashboardLayout({
+        session, scope, gridId: input.gridId, target: input.gridTarget,
       });
-
-      const widgetResults = await this.executeAllWidgets({
-        session: input.session,
-        context: input.context,
-      });
-
-      const unsubscribe = await this.bindLayoutResize(
-        input.session,
-      );
-
-      return { widgetResults, unmount: unsubscribe };
+      const grid = state.grids.get(id);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      const ownsLayout = () => state.grids.get(id) === grid;
+      let unsubscribe: (() => void) | undefined;
+      function unmount() {
+        const cleanup = unsubscribe;
+        unsubscribe = undefined;
+        try {
+          cleanup?.();
+        } catch (error) {
+          console.error("[d-dash] grid unsubscribe failed", error);
+        } finally {
+          if (state.grids.get(id) === grid) state.grids.delete(id);
+        }
+      }
+      try {
+        await layout;
+        if (!signal?.aborted && ownsLayout()) {
+          unsubscribe = await this.bindLayoutResize(session, { scope });
+        }
+        // Layout and subscription can both yield while a newer mount takes over.
+        if (signal?.aborted || !grid || !ownsLayout()) cancel();
+        else {
+          grid.mounting = controller;
+          signal?.addEventListener("abort", cancel, { once: true });
+        }
+        const widgetResults = await this.executeAllWidgets({ ...input, signal: controller.signal });
+        if (controller.signal.aborted) unmount();
+        return { widgetResults, unmount };
+      } catch (error) {
+        unmount();
+        throw error;
+      } finally {
+        signal?.removeEventListener("abort", cancel);
+        if (grid?.mounting === controller) delete grid.mounting;
+      }
     },
 
     createSession(dashboard: PersistedDashboard): DashboardSession {
@@ -537,104 +731,36 @@ export function createDashboardRuntime(
       return buildSessionFromValidatedDashboard(validation, dashboard, getNow);
     },
 
-    async executeWidget<TTarget = unknown>(
-      input: ExecuteSessionWidgetInput<TTarget>
-    ): Promise<DatasourceQueryResult> {
-      const widget = input.session.widgets.find(
-        (candidate) => candidate.id === input.widgetId
-      );
+    async executeWidget(input) {
+      const widget = input.session.widgets.find(candidate => candidate.id === input.widgetId);
       if (!widget) {
         throw new DashboardRuntimeException(
           "RUNTIME_WIDGET_NOT_FOUND",
           `Widget '${input.widgetId}' not found in session.`,
-          { widgetId: input.widgetId }
+          { widgetId: input.widgetId },
         );
       }
-
-      // Cache the target so bindLayoutResize can resolve it without a host-supplied map.
-      widgetTargets.set(input.widgetId, input.target as unknown);
-
-      const dashboardId = input.session.dashboard.dashboardId;
-      const widgetId = input.widgetId;
-      const emit = options.onEvent;
-      const vars = input.context.resolvedVariables;
-
-      emit?.({ type: "widget.execute.started", widgetId, dashboardId });
-
-      const startMs = Date.now();
-      try {
-        const result = await executeWidgetOperation({
-          registry: options.registry,
-          dashboardId,
-          widget,
-          dashboardTimeRange: input.session.dashboardTimeRange,
-          dashboardStepSeconds: input.session.dashboard.stepSeconds,
-          context: input.context,
-          target: input.target,
-        });
-
-        emit?.({
-          type: "widget.execute.completed",
-          widgetId,
-          dashboardId,
-          durationMs: Date.now() - startMs,
-          status: result.status,
-          resolvedDisplay: widget.display
-            ? {
-                title:
-                  vars && typeof widget.display.title === "string"
-                    ? substituteVariableInString(widget.display.title, vars)
-                    : widget.display.title,
-                description:
-                  vars && typeof widget.display.description === "string"
-                    ? substituteVariableInString(widget.display.description, vars)
-                    : widget.display.description,
-              }
-            : undefined,
-        });
-
-        return result;
-      } catch (error) {
-        emit?.({
-          type: "widget.execute.failed",
-          widgetId,
-          dashboardId,
-          durationMs: Date.now() - startMs,
-          error,
-        });
-        throw error;
+      // Register before queueing so a delayed job cannot overwrite a newer target.
+      if (input.target !== undefined && !input.signal?.aborted) {
+        const targets = scoped(input.scope).targets;
+        if (targets.get(widget.id)?.target !== input.target) {
+          targets.set(widget.id, { target: input.target });
+        }
       }
+      const [result] = await run(
+        { ...input, session: { ...input.session, widgets: [widget] } },
+        false,
+        input.target,
+      );
+      return result;
     },
 
-    async executeAllWidgets(
-      input: ExecuteAllWidgetsInput
-    ): Promise<ExecuteWidgetResult[]> {
-      const results: ExecuteWidgetResult[] = [];
+    executeAllWidgets(input) {
+      return run(input);
+    },
 
-      for (const widget of input.session.widgets) {
-        const target = widgetTargets.get(widget.id);
-        if (target === undefined) {
-          throw new DashboardRuntimeException(
-            "RUNTIME_TARGET_MISSING",
-            `Missing render target for widget '${widget.id}'.`,
-            { widgetId: widget.id }
-          );
-        }
-
-        const result = await this.executeWidget({
-          session: input.session,
-          widgetId: widget.id,
-          target,
-          context: input.context,
-        });
-
-        results.push({
-          widgetId: widget.id,
-          result,
-        });
-      }
-
-      return results;
+    collectWidgetFrames(input) {
+      return run(input, true);
     },
 
     async discoverMetrics(datasourceId?: string): Promise<MetricDefinition[]> {
@@ -759,7 +885,9 @@ export function createDashboardRuntime(
     async resolveVariables(
       session: DashboardSession,
       overrides: Record<string, string | string[]> = {},
+      signal?: AbortSignal,
     ): Promise<ResolvedVariables> {
+      signal?.throwIfAborted();
       const resolved: ResolvedVariables = {};
 
       for (const variable of session.dashboard.variables ?? []) {
@@ -790,7 +918,7 @@ export function createDashboardRuntime(
                   metric: queryMetric,
                   timeRange: session.dashboardTimeRange,
                 },
-                { traceId: `var-resolve-${variable.name}`, resolvedVariables: resolved },
+                { traceId: `var-resolve-${variable.name}`, resolvedVariables: resolved, signal },
               );
               // Collect the first string/number field values as the resolved options.
               const values: string[] = [];
@@ -811,6 +939,7 @@ export function createDashboardRuntime(
               // Gracefully fall back to empty string on resolution failure.
               resolved[variable.name] = variable.multi ? [] : "";
             }
+            signal?.throwIfAborted();
           }
         }
       }
@@ -820,7 +949,7 @@ export function createDashboardRuntime(
 
     serializeSession(
       session: DashboardSession,
-      widgetData: Record<string, import("./adapters").DataFrame[]>,
+      widgetData: Record<string, import("./adapters.js").DataFrame[]>,
     ): SerializedSnapshot {
       return {
         dashboard: session.dashboard,
