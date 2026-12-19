@@ -1,5 +1,16 @@
 # @d-dash/builder
 
+## 0.1.1
+
+### Patch Changes
+
+- b7dcec9: Support @d-dash/core 0.5.x while retaining the existing 0.4.x range.
+
+  REST and VictoriaMetrics queries forward runtime cancellation to their HTTP
+  transport while retaining the existing adapter timeout.
+- Updated dependencies [b7dcec9]
+  - @d-dash/core@0.5.0
+
 ## 0.1.0
 
 ### Minor Changes
