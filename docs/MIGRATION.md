@@ -50,7 +50,9 @@ update event fixtures and exhaustive switches for `widget.execute.cancelled`.
 ## Release target registrations from the caller
 
 Keep the function returned by `registerWidgetTargets` and call it during
-teardown. `mountDashboard().unmount()` manages its grid entry and resize
+teardown. Passing `target` to `executeWidget` also registers that target.
+Use `registerWidgetTargets` to obtain a cleanup function for the registration.
+`mountDashboard().unmount()` manages its grid entry and resize
 subscription. Reuse one scope across a view's runtime calls and use a separate
 scope for every concurrent view. Await pending layout writes before reusing a
 physical grid with an asynchronous adapter. Use separate physical targets when
