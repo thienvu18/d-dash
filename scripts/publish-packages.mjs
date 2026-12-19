@@ -43,9 +43,8 @@ function listPublishablePackages() {
 
 const mode = process.argv[2] ?? "dry-run";
 const isDryRun = mode !== "publish";
-const args = isDryRun
-  ? ["publish", "--access", "public", "--dry-run"]
-  : ["publish", "--access", "public"];
+const args = ["publish", "--access", "public", "--tag", "latest"];
+if (isDryRun) args.push("--dry-run");
 
 const failed = [];
 for (const pkg of listPublishablePackages()) {
