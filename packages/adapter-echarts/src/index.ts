@@ -1,5 +1,6 @@
 import type {
   DataFrame,
+  ScalarValue,
   VisualizationAdapter,
   VisualizationCapabilities,
   VisualizationRenderRequest,
@@ -44,7 +45,15 @@ export type EChartsTarget = {
 export type EChartsAdapterOptions = {
   /** The echarts module (injected for testability). */
   echarts: typeof echarts;
+  /** Formats bar category labels. The host defines pattern syntax and automatic formatting. */
+  formatBarTimeLabels?: BarTimeLabelFormatter;
 };
+
+/** Returns one label per epoch millisecond value in the same order. */
+export type BarTimeLabelFormatter = (
+  timestamps: readonly number[],
+  pattern: string | undefined,
+) => readonly string[];
 
 // ---------------------------------------------------------------------------
 // DataFrame → ECharts option converters
@@ -160,11 +169,13 @@ export function dataFramesToGaugeOption(
 export function dataFramesToBarOption(
   frames: DataFrame[],
   options: Record<string, unknown> = {},
+  formatTimeLabels?: BarTimeLabelFormatter,
 ): Record<string, unknown> {
   const series: unknown[] = [];
   const isHorizontal = options["orientation"] === "horizontal";
   const stacked = options["stacked"] === true;
-  let categories: unknown[] = [];
+  let categories: ScalarValue[] = [];
+  let categoryField: DataFrame["fields"][number] | undefined;
 
   for (const frame of frames) {
     const catField = frame.fields.find(
@@ -176,6 +187,7 @@ export function dataFramesToBarOption(
       continue;
     }
 
+    categoryField = catField;
     categories = catField.values.map((v) =>
       typeof v === "number" ? new Date(v).toISOString() : v,
     );
@@ -195,13 +207,56 @@ export function dataFramesToBarOption(
   const categoryAxis = { type: "category", data: categories };
   const valueAxis = { type: "value" };
 
-  return {
+  const chartOption: Record<string, unknown> = {
     tooltip: { trigger: "axis" },
     xAxis: isHorizontal ? valueAxis : categoryAxis,
     yAxis: isHorizontal ? categoryAxis : valueAxis,
     series,
     ...options,
   };
+  if (!formatTimeLabels) return chartOption;
+
+  const { timeFormat, ...formattedOption } = chartOption;
+  const times = categoryField?.type === "time" ? categoryField.values : [];
+  if (!times.length || !times.every(value => typeof value === "number")) {
+    return formattedOption;
+  }
+
+  const axisKey = isHorizontal ? "yAxis" : "xAxis";
+  const axis = options[axisKey];
+  if (
+    axis !== undefined &&
+    (!isOptionObject(axis) ||
+      axis.data !== undefined ||
+      (axis.type !== undefined && axis.type !== "category"))
+  ) {
+    return formattedOption;
+  }
+  const axisLabel = axis?.axisLabel;
+  if (
+    axisLabel !== undefined &&
+    (!isOptionObject(axisLabel) || axisLabel.formatter !== undefined)
+  ) {
+    return formattedOption;
+  }
+
+  const labels = formatTimeLabels(times, typeof timeFormat === "string" ? timeFormat : undefined);
+  const labelsByCategory = new Map(categories.map((category, index) => [category, labels[index]]));
+  return {
+    ...formattedOption,
+    [axisKey]: {
+      ...categoryAxis,
+      ...axis,
+      axisLabel: {
+        ...axisLabel,
+        formatter: (value: string) => labelsByCategory.get(value) ?? value,
+      },
+    },
+  };
+}
+
+function isOptionObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -484,7 +539,7 @@ function makeEChartsAdapter(
       } else if (kind === "gauge") {
         option = dataFramesToGaugeOption(request.frames, opts);
       } else if (kind === "bar") {
-        option = dataFramesToBarOption(request.frames, opts);
+        option = dataFramesToBarOption(request.frames, opts, adapterOptions.formatBarTimeLabels);
       } else if (kind === "pie") {
         option = dataFramesToPieOption(request.frames, opts);
       } else {

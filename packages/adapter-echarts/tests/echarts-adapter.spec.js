@@ -496,6 +496,91 @@ describe("dataFramesToGaugeOption", () => {
 // ---------------------------------------------------------------------------
 
 describe("dataFramesToBarOption", () => {
+  const first = Date.parse("2026-11-01T05:30:00Z");
+  const second = Date.parse("2026-11-01T06:30:00Z");
+  const timestamps = [first, second];
+  const timeFrame = {
+    fields: [
+      { name: "time", type: "time", values: timestamps },
+      { name: "load", type: "number", values: [4, 6] },
+    ],
+  };
+
+  test("formats the selected time categories through the bar adapter without replacing their values", () => {
+    const { factory, calls } = makeEChartsFactory();
+    const formatterCalls = [];
+    const timezone = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "shortOffset",
+    });
+    const adapters = createEChartsAdapters({
+      echarts: factory,
+      formatBarTimeLabels(values, pattern) {
+        formatterCalls.push({ values, pattern });
+        return values.map(value => timezone.format(value));
+      },
+    });
+    const bar = adapters.find(adapter => adapter.type === "bar");
+    const options = {
+      orientation: "horizontal",
+      timeFormat: "host pattern",
+      yAxis: { name: "Measurement time", axisLabel: { rotate: 45 } },
+    };
+    bar.render({
+      kind: "bar",
+      frames: [timeFrame],
+      options,
+      context: makeContext(),
+    }, makeTarget());
+    const { option } = calls.setOption[0];
+
+    assert.deepEqual(formatterCalls, [{ values: timestamps, pattern: "host pattern" }]);
+    assert.deepEqual(option.xAxis, { type: "value" });
+    assert.equal(option.yAxis.name, "Measurement time");
+    assert.equal(option.yAxis.axisLabel.rotate, 45);
+    assert.deepEqual(option.yAxis.data, timestamps.map(value => new Date(value).toISOString()));
+    assert.deepEqual(option.yAxis.data.map(option.yAxis.axisLabel.formatter), [
+      "01:30 GMT-4", "01:30 GMT-5",
+    ]);
+    assert.deepEqual(option.tooltip, { trigger: "axis" });
+    assert.deepEqual(option.series[0].data, [4, 6]);
+    assert.equal(Object.hasOwn(option, "timeFormat"), false);
+    assert.equal(options.timeFormat, "host pattern");
+  });
+
+  test("lets the host choose an automatic pattern and preserves default numeric time categories", () => {
+    const legacy = dataFramesToBarOption([timeFrame], { timeFormat: "custom" });
+    assert.equal(legacy.timeFormat, "custom");
+    assert.equal(legacy.xAxis.axisLabel, undefined);
+    const formatted = dataFramesToBarOption([timeFrame], {}, (values, pattern) => {
+      assert.equal(pattern, undefined);
+      return values.map((_, index) => String(index + 1));
+    });
+    assert.deepEqual(formatted.xAxis.data, legacy.xAxis.data);
+    assert.deepEqual(formatted.xAxis.data.map(formatted.xAxis.axisLabel.formatter), ["1", "2"]);
+    assert.deepEqual(formatted.yAxis, { type: "value" });
+  });
+
+  test("preserves named categories, empty results, and explicit category axis overrides", () => {
+    const format = () => assert.fail("unexpected formatter call");
+    const namedFrame = { fields: [{ name: "site", type: "string", values: ["PDU A"] }] };
+    const frames = [timeFrame, namedFrame];
+    assert.deepEqual(dataFramesToBarOption(frames, {}, format), dataFramesToBarOption(frames));
+    assert.deepEqual(dataFramesToBarOption([], {}, format), dataFramesToBarOption([]));
+
+    for (const xAxis of [
+      { data: ["explicit"] },
+      { axisLabel: { formatter: "explicit: {value}" } },
+      { type: "value" },
+      [{ type: "category" }],
+    ]) {
+      assert.deepEqual(dataFramesToBarOption([timeFrame], { xAxis }, format).xAxis, xAxis);
+    }
+  });
+
   test("stacked option sets stack property on each series", () => {
     const frames = [
       {
