@@ -1,5 +1,11 @@
 # @d-dash/adapter-echarts
 
+## 0.4.0
+
+### Minor Changes
+
+- Allow hosts to format bar chart time labels without replacing the category axis or changing tooltip values.
+
 ## 0.3.3
 
 ### Patch Changes
